@@ -3,8 +3,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nalaro_seller_center/data/services/seller_api_service.dart';
+import 'package:nalaro_seller_center/data/repositories/seller_repository.dart';
 import 'package:nalaro_seller_center/domain/models/seller_models.dart';
 import 'package:nalaro_seller_center/domain/models/variant_matrix.dart';
+
+class PageRepository extends SellerRepository {
+  PageRepository(this.product);
+  final Product product;
+  final calls = <String>[];
+  @override
+  Future<ProductPage> fetchProductPage(String storeId, {int page=1,String query='',String category='',String status='all',String stock='all'}) async {
+    calls.add('$query:$page');
+    if (query.isNotEmpty) return const ProductPage(products:[]);
+    if (page == 1) return ProductPage(products:[Product.fromJson({'id':'other','slug':'other','name':'Other'})],hasMore:true);
+    return ProductPage(products:[product]);
+  }
+}
 
 void main() {
   const red = VariantOption(id: 'red', label: 'Merah');
@@ -93,6 +107,34 @@ void main() {
       VariantOption(id:'a',label:'Same'), VariantOption(id:'b',label:'same')])]), throwsFormatException);
     final id = newVariantId();
     expect(id, matches(RegExp(r'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$')));
+  });
+
+  test('detail lookup uses hint and exact ID across paginated fallback', () async {
+    final p = Product.fromJson(raw);
+    final repository = PageRepository(p);
+    final result = await repository.fetchProductById('shop','p',query:'old-sku');
+    expect(result!.id,'p');
+    expect(repository.calls,['old-sku:1',':1',':2']);
+  });
+
+  test('retired product rows never return in an editor payload', () {
+    final p = Product.fromJson({...raw, 'variants':[
+      ...(raw['variants'] as List<dynamic>),
+      {'id':'old','sku':'RETIRED','retired_at':'2026-12-20','stock_qty':9},
+    ]});
+    expect(p.variants.length,1);
+    expect(p.variants.single.id,'sku-id');
+  });
+
+  test('inventory history uses server search and paging', () async {
+    final api = SellerApiService(httpClient:MockClient((request) async {
+      expect(request.url.path,'/api/merchant/stores/shop/inventory');
+      expect(request.url.queryParameters,{'page':'2','q':'merah'});
+      return http.Response('{"hasMore":true,"movements":[{"id":"m1","quantity_delta":3}]}',200);
+    }));
+    final result = await api.fetchInventoryPage(bearerToken:'token',storeId:'shop',page:2,query:'merah');
+    expect(result.hasMore,true);
+    expect(result.movements.single.quantityDelta,3);
   });
 
   test('API sends filtered page and stock-safe structured PUT', () async {

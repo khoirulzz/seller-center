@@ -153,6 +153,7 @@ GoRouter createSellerRouter(SellerAppState appState) {
                     builder: (context, state) => ProductEditorScreen(
                       appState: appState,
                       productId: state.uri.queryParameters['id'],
+                      productSearchHint: state.uri.queryParameters['q'] ?? '',
                     ),
                   ),
                 ],

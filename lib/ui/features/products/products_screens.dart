@@ -43,20 +43,21 @@ class _ProductsAndInventoryScreenState
   int revision = -1;
   late String tab;
   String query = '', status = 'all', filterCategory = '';
-  int page = 1;
+  int page = 1, ledgerPage = 1;
+  final stockPages = <String,int>{};
   Timer? searchDebounce;
   bool lowStock = false;
   Future<ProductPage>? products;
-  Future<List<InventoryMovement>>? ledger;
+  Future<InventoryPage>? ledger;
   void load() {
-    if (store != widget.appState.activeStore?.id) { page = 1; filterCategory = ''; }
+    if (store != widget.appState.activeStore?.id) { page = 1; ledgerPage = 1; filterCategory = ''; stockPages.clear(); }
     store = widget.appState.activeStore?.id;
     revision = widget.appState.storeDataRevision;
     products =
         store == null ? null : widget.appState.repository.fetchProductPage(store!, page: page, query: query, category: filterCategory, status: tab == 'catalog' ? status : 'all', stock: tab == 'stock' && lowStock ? 'low' : 'all');
     ledger = store == null || tab != 'stock'
         ? null
-        : widget.appState.repository.fetchInventoryLedger(store!);
+        : widget.appState.repository.fetchInventoryPage(store!, page: ledgerPage, query: query);
   }
 
   @override
@@ -70,7 +71,7 @@ class _ProductsAndInventoryScreenState
   void changed() {
     if (store != widget.appState.activeStore?.id ||
         revision != widget.appState.storeDataRevision) {
-      setState(load);
+      setState(() { stockPages.clear(); load(); });
     }
   }
 
@@ -90,6 +91,14 @@ class _ProductsAndInventoryScreenState
     searchDebounce?.cancel();
     widget.appState.removeListener(changed);
     super.dispose();
+  }
+
+  List<ProductVariant> stockRows(Product product, int threshold) {
+    final rows = product.variants.where((v) => !lowStock || (v.status == 'active' && v.availableStock <= threshold)).toList();
+    final q = query.toLowerCase();
+    return q.isEmpty || product.name.toLowerCase().contains(q)
+        ? rows
+        : rows.where((v) => v.sku.toLowerCase().contains(q) || v.optionLabel.toLowerCase().contains(q)).toList();
   }
 
   Future<void> archive(Product product) async {
@@ -218,6 +227,8 @@ class _ProductsAndInventoryScreenState
               onSelectionChanged: (value) => setState(() {
                 tab = value.first;
                 page = 1;
+                ledgerPage = 1;
+                stockPages.clear();
                 load();
               }),
             ),
@@ -230,7 +241,7 @@ class _ProductsAndInventoryScreenState
               onChanged: (v) {
                 searchDebounce?.cancel();
                 searchDebounce = Timer(const Duration(milliseconds: 300), () {
-                  if (mounted) setState(() { query = v.trim(); page = 1; load(); });
+                  if (mounted) setState(() { query = v.trim(); page = 1; ledgerPage = 1; stockPages.clear(); load(); });
                 });
               },
             ),
@@ -259,7 +270,7 @@ class _ProductsAndInventoryScreenState
                 title: const Text('Hanya stok menipis'),
                 value: lowStock,
                 contentPadding: EdgeInsets.zero,
-                onChanged: (v) => setState(() { lowStock = v; page = 1; load(); }),
+                onChanged: (v) => setState(() { lowStock = v; page = 1; stockPages.clear(); load(); }),
               ),
             FutureBuilder<ProductPage>(
               future: products,
@@ -287,7 +298,7 @@ class _ProductsAndInventoryScreenState
                   isExpanded: true,
                   items: [const DropdownMenuItem(value: '', child: Text('Semua kategori')),
                     for (final key in categories) DropdownMenuItem(value: key, child: Text(key, overflow: TextOverflow.ellipsis))],
-                  onChanged: (value) => setState(() { filterCategory = value ?? ''; page = 1; load(); }),
+                  onChanged: (value) => setState(() { filterCategory = value ?? ''; page = 1; stockPages.clear(); load(); }),
                 );
                 if (items.isEmpty)
                   return Column(children: [filter, NsEmptyState(
@@ -335,7 +346,7 @@ class _ProductsAndInventoryScreenState
                             onSelected: (action) {
                               if (action == 'edit')
                                 context.push(
-                                  '/produk/editor?id=${Uri.encodeQueryComponent(p.id)}',
+                                  Uri(path:'/produk/editor', queryParameters:{'id':p.id,'q':p.variants.firstOrNull?.sku ?? p.name}).toString(),
                                 );
                               if (action == 'archive') archive(p);
                             },
@@ -353,7 +364,7 @@ class _ProductsAndInventoryScreenState
                             ],
                           ),
                           onTap: () => context.push(
-                            '/produk/editor?id=${Uri.encodeQueryComponent(p.id)}',
+                            Uri(path:'/produk/editor', queryParameters:{'id':p.id,'q':p.variants.firstOrNull?.sku ?? p.name}).toString(),
                           ),
                         )
                       else ...[
@@ -363,7 +374,7 @@ class _ProductsAndInventoryScreenState
                             'Tersedia ${p.totalAvailableStock} • Dipesan ${p.totalReservedStock}',
                           ),
                         ),
-                        for (final v in p.variants.where((v) => !lowStock || (v.status == 'active' && v.availableStock <= result.lowStockThreshold)))
+                        for (final v in stockRows(p, result.lowStockThreshold).skip((stockPages[p.id] ?? 0) * 20).take(20))
                           ListTile(
                             contentPadding: const EdgeInsets.only(left: 22),
                             title: Text('${v.optionLabel} • ${v.sku}'),
@@ -378,6 +389,12 @@ class _ProductsAndInventoryScreenState
                               child: Text('${v.availableStock} tersedia'),
                             ),
                           ),
+                        if (stockRows(p, result.lowStockThreshold).length > 20)
+                          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                            IconButton(tooltip:'SKU sebelumnya', onPressed: (stockPages[p.id] ?? 0) == 0 ? null : () => setState(() => stockPages[p.id] = (stockPages[p.id] ?? 0) - 1), icon:const Icon(Icons.chevron_left)),
+                            Text('${(stockPages[p.id] ?? 0) + 1} / ${(stockRows(p, result.lowStockThreshold).length / 20).ceil()} SKU'),
+                            IconButton(tooltip:'SKU berikutnya', onPressed: ((stockPages[p.id] ?? 0) + 1) * 20 >= stockRows(p, result.lowStockThreshold).length ? null : () => setState(() => stockPages[p.id] = (stockPages[p.id] ?? 0) + 1), icon:const Icon(Icons.chevron_right)),
+                          ]),
                       ],
                       const Divider(height: 1),
                     ],
@@ -405,7 +422,7 @@ class _ProductsAndInventoryScreenState
                   border: Border.all(color: NsColors.borderDefault),
                   borderRadius: BorderRadius.circular(18),
                 ),
-                child: FutureBuilder<List<InventoryMovement>>(
+                child: FutureBuilder<InventoryPage>(
                   future: ledger,
                   builder: (context, snap) {
                     if (snap.connectionState != ConnectionState.done)
@@ -418,8 +435,9 @@ class _ProductsAndInventoryScreenState
                         padding: EdgeInsets.symmetric(vertical: 16),
                         child: Text('Riwayat belum dapat dimuat. Tarik ke bawah untuk mencoba lagi.'),
                       );
-                    final movements = (snap.data ?? []).take(50).toList();
-                    if (movements.isEmpty)
+                    final result = snap.data ?? const InventoryPage(movements: []);
+                    final movements = result.movements;
+                    if (movements.isEmpty && ledgerPage == 1)
                       return const Padding(
                         padding: EdgeInsets.symmetric(vertical: 22),
                         child: Row(
@@ -457,6 +475,11 @@ class _ProductsAndInventoryScreenState
                             ),
                           ),
                         ],
+                        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                          IconButton(tooltip:'Riwayat sebelumnya', onPressed: ledgerPage == 1 ? null : () => setState(() { ledgerPage--; ledger = widget.appState.repository.fetchInventoryPage(store!,page:ledgerPage,query:query); }), icon: const Icon(Icons.chevron_left)),
+                          Text('Halaman $ledgerPage'),
+                          IconButton(tooltip:'Riwayat berikutnya', onPressed: !result.hasMore ? null : () => setState(() { ledgerPage++; ledger = widget.appState.repository.fetchInventoryPage(store!,page:ledgerPage,query:query); }), icon: const Icon(Icons.chevron_right)),
+                        ]),
                       ],
                     );
                   },
@@ -473,9 +496,11 @@ class ProductEditorScreen extends StatefulWidget {
     super.key,
     required this.appState,
     this.productId,
+    this.productSearchHint = '',
   });
   final SellerAppState appState;
   final String? productId;
+  final String productSearchHint;
   @override
   State<ProductEditorScreen> createState() => _ProductEditorScreenState();
 }
@@ -539,9 +564,8 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
   Future<void> init() async {
     try {
       if (widget.productId != null) {
-        final all = await widget.appState.repository.fetchProducts(storeId);
+        final p = await widget.appState.repository.fetchProductById(storeId,widget.productId!,query:widget.productSearchHint);
         if (!mounted) return;
-        final p = all.where((p) => p.id == widget.productId).firstOrNull;
         if (p == null)
           throw const FormatException(
             'Produk sudah tidak tersedia. Kembali dan muat ulang katalog.',
@@ -1033,11 +1057,12 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
     });
     try {
       if (original != null) {
-        final latest = (await widget.appState.repository.fetchProducts(storeId)).where((p) => p.id == original!.id).firstOrNull;
+        final latest = await widget.appState.repository.fetchProductById(storeId,original!.id,query: original!.variants.firstOrNull?.sku ?? original!.name);
         if (latest == null || variantStructureRevision(latest) != variantStructureRevision(original!)) {
           throw const FormatException('Varian berubah di perangkat lain. Kembali dan muat ulang produk sebelum menyimpan.');
         }
       }
+      if (!mounted) return;
       final product = Product(
         id: original?.id ?? '',
         slug: NsSlugUtils.normalize(slug.text),

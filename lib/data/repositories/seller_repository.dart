@@ -397,11 +397,35 @@ class SellerRepository {
     );
   }
 
-  Future<List<Product>> fetchProducts(String storeId) async => _api
-      .fetchProducts(bearerToken: await _validBearerToken(), storeId: storeId);
+  Future<List<Product>> fetchProducts(String storeId) async {
+    final products = <Product>[];
+    for (var page=1; page<=10000; page++) {
+      final result = await fetchProductPage(storeId,page:page);
+      products.addAll(result.products);
+      if (!result.hasMore || result.products.isEmpty) break;
+    }
+    return products;
+  }
 
   Future<ProductPage> fetchProductPage(String storeId, {int page = 1, String query = '', String category = '', String status = 'all', String stock = 'all'}) async =>
     _api.fetchProductPage(bearerToken: await _validBearerToken(), storeId: storeId, page: page, query: query, category: category, status: status, stock: stock);
+
+  /// Search by a SKU/name hint when available. Resolve exact product identity
+  /// from paged data, including direct links and renamed products.
+  Future<Product?> fetchProductById(String storeId, String productId, {String query = ''}) async {
+    Future<Product?> find(String q) async {
+      for (var page = 1; page <= 10000; page++) {
+        final result = await fetchProductPage(storeId, page: page, query: q);
+        final match = result.products.where((p) => p.id == productId).firstOrNull;
+        if (match != null) return match;
+        if (!result.hasMore || result.products.isEmpty) break;
+      }
+      return null;
+    }
+    final hint = query.trim();
+    final hinted = hint.isEmpty ? null : await find(hint);
+    return hinted ?? (await find(''));
+  }
 
   Future<Product> saveProduct({
     required String storeId,
@@ -489,8 +513,7 @@ class SellerRepository {
         statusCode: 403,
       );
     }
-    final products = await fetchProducts(storeId);
-    final product = products.where((p) => p.id == productId).firstOrNull;
+    final product = await fetchProductById(storeId, productId, query: variantSku);
     if (product == null) {
       throw const ApiException(
         message: 'Produk tidak ditemukan.',
@@ -528,6 +551,9 @@ class SellerRepository {
         bearerToken: await _validBearerToken(),
         storeId: storeId,
       );
+
+  Future<InventoryPage> fetchInventoryPage(String storeId, {int page = 1, String query = ''}) async =>
+      _api.fetchInventoryPage(bearerToken: await _validBearerToken(), storeId: storeId, page: page, query: query);
 
   Future<SalesAnalyticsBundle> fetchAnalytics({
     required String storeId,

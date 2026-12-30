@@ -395,6 +395,7 @@ class Product {
       categoryIcon: json['category_icon']?.toString(),
       variants: rawVariants
           .whereType<Map<String, dynamic>>()
+          .where((row) => row['retired_at'] == null)
           .map(ProductVariant.fromJson)
           .toList(),
     );
@@ -722,6 +723,16 @@ class InventoryMovement {
       reason: json['reason']?.toString(),
     );
   }
+}
+
+class InventoryPage {
+  const InventoryPage({required this.movements, this.hasMore = false});
+  final List<InventoryMovement> movements;
+  final bool hasMore;
+  factory InventoryPage.fromJson(Map<String,dynamic> json) => InventoryPage(
+    movements: ((json['movements'] as List?) ?? []).whereType<Map<String,dynamic>>().map(InventoryMovement.fromJson).toList(),
+    hasMore: json['hasMore'] == true,
+  );
 }
 
 /// Titik penjualan harian pada Analitik.

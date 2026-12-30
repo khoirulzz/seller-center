@@ -460,6 +460,14 @@ class SellerApiService {
         .toList();
   }
 
+  Future<InventoryPage> fetchInventoryPage({
+    required String bearerToken, required String storeId, int page = 1, String query = '',
+  }) async {
+    final json = await _requestJson(method:'GET', path:'/api/merchant/stores/$storeId/inventory',
+      bearerToken: bearerToken, query:{'page':'$page','q':query});
+    return InventoryPage.fromJson(json);
+  }
+
   Future<SalesAnalyticsBundle> fetchAnalytics({
     required String bearerToken,
     required String storeId,
