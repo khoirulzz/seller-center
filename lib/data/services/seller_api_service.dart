@@ -121,6 +121,7 @@ class SellerApiService {
     );
     final encodedBody = body != null ? jsonEncode(body) : null;
 
+    final isRead = method.toUpperCase() == 'GET';
     http.Response response;
     try {
       switch (method.toUpperCase()) {
@@ -145,8 +146,13 @@ class SellerApiService {
       }
     } catch (e) {
       if (e is ApiException) rethrow;
-      throw const ApiException(
-        message: 'Tidak ada koneksi. Periksa jaringan lalu coba lagi.',
+      // A timeout on a write is not proof the backend rolled back.
+      // Never auto-retry a mutation with an unknown result.
+      throw ApiException(
+        message: isRead
+            ? 'Koneksi bermasalah. Periksa jaringan lalu coba lagi.'
+            : 'Koneksi terputus. Perubahan mungkin sudah diproses. Periksa data terbaru sebelum mengulangi.',
+        machineCode: isRead ? null : 'WRITE_RESULT_UNKNOWN',
         isOffline: true,
       );
     }
@@ -157,7 +163,12 @@ class SellerApiService {
         decoded = jsonDecode(response.body) as Map<String, dynamic>;
       } catch (_) {
         throw ApiException(
-          message: 'Respons server belum dapat dibaca.',
+          message: !isRead && response.statusCode >= 200 && response.statusCode < 300
+              ? 'Respons tidak terbaca. Perubahan mungkin sudah diproses. Periksa data terbaru sebelum mengulangi.'
+              : 'Respons server belum dapat dibaca.',
+          machineCode: !isRead && response.statusCode >= 200 && response.statusCode < 300
+              ? 'WRITE_RESULT_UNKNOWN'
+              : null,
           statusCode: response.statusCode,
         );
       }
