@@ -4,8 +4,30 @@ Aplikasi Flutter Android-first untuk mengelola toko pada **Nalaro Store**. Backe
 
 Pembaruan kode Dart melalui Shorebird disiapkan lewat workflow **Android OTA**.
 Lihat [aktivasi akun, APK baseline, patch, dan rollback](docs/OTA.md).
-APK debug dari **Android CI** tidak menerima OTA; dukungan baru aktif setelah
+APK unsigned dari **Android CI** tidak menerima OTA; dukungan baru aktif setelah
 konfigurasi akun/signing dan pemasangan APK baseline Shorebird.
+
+## Skema versi Android
+
+Versi publik memakai empat komponen, misalnya **26.0.1.1**. Pembaruan ringan
+menaikkan komponen terakhir, pembaruan menengah komponen ketiga, dan perubahan
+besar komponen kedua. Komponen lain tetap mengikuti keputusan rilis.
+
+| Jenis rilis | Versi publik (versionName) | Android versionCode |
+| --- | --- | --- |
+| Rilis saat ini | 26.0.1.1 | 9 |
+| Contoh ringan | 26.0.1.2 | 10 |
+| Contoh menengah | 26.0.2.2 | 11 |
+| Contoh besar | 26.1.2.2 | 12 |
+
+Ubah versi publik di `lib/core/config/app_config.dart` dan tiga komponen
+pertama serta build number di `pubspec.yaml` (contoh `26.0.1+9`). Pubspec
+harus menggunakan SemVer tiga komponen, sehingga Android CI mengirim nama
+publik lengkap melalui `--build-name` dan build number melalui `--build-number`.
+Naikkan versionCode satu per setiap APK baseline baru; jangan memakai ulang atau
+menurunkannya. `python3 tool/release_version.py` memeriksa konsistensi.
+Patch Shorebird tetap menggunakan versi baseline yang terpasang (nama+code)
+dan counter patch terpisah; mengganti versionName memerlukan APK baseline baru.
 
 ## Status
 
@@ -64,7 +86,7 @@ flutter run
 
 ### CI / APK
 
-[GitHub Actions](https://github.com/khoirulzz/seller-center/actions) menyiapkan proyek Android native, mengganti ikon launcher dari aset resmi, menguji, lalu membangun **APK debug** sebagai artifact. Workflow **tidak** menandatangani release APK/AAB, tidak menerbitkan GitHub Release otomatis, dan tidak menjanjikan kesiapan Google Play. Sebagian diagnostic lint kategori `info` belum diselesaikan sehingga analyzer dijalankan dengan `--no-fatal-infos`; error dan warning tetap menggagalkan CI.
+[GitHub Actions](https://github.com/khoirulzz/seller-center/actions) menyiapkan proyek Android native, mengganti ikon launcher dari aset resmi, menguji, lalu membangun **APK release unsigned** sebagai artifact. Workflow CI **tidak** menandatangani release APK/AAB, tidak menerbitkan GitHub Release otomatis, dan tidak menjanjikan kesiapan Google Play. Sebagian diagnostic lint kategori `info` belum diselesaikan sehingga analyzer dijalankan dengan `--no-fatal-infos`; error dan warning tetap menggagalkan CI.
 
 ## Kontrol data
 
