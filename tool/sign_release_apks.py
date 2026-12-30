@@ -123,6 +123,8 @@ def main():
         raise SigningError("apksigner is unavailable.")
     tools = max(candidates, key=lambda p: tuple(int(n) for n in re.findall(r"\d+", p.parent.name))).parent
 
+    print(f"Android SDK build-tools: {tools.name}")
+
     unsigned = Path("unsigned")
     source_apks = sorted(unsigned.glob("*.apk"))
     if {apk.name for apk in source_apks} != APK_NAMES:
@@ -132,11 +134,10 @@ def main():
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
     version, build = verify_source_manifest(observed, manifest)
     metadata = json.loads((Path(os.environ["RUNNER_TEMP"]) / "source-release.json").read_text())
-    if manifest is None and metadata.get("source_run") != 39059166263:
-        # Old main releases had no manifest; still check all actual APK metadata
-        # above. Current release builds must include it.
-        if (version, build) == ("26.0.1.1", 9) or build >= 9:
-            raise SigningError("Current unsigned APK release is missing RELEASE_VERSION.json.")
+    # Legacy source builds before the new versioning scheme had no manifest;
+    # every current release (code 9 onward) must include it.
+    if manifest is None and build >= 9:
+        raise SigningError("Current unsigned APK release is missing RELEASE_VERSION.json.")
     metadata["apks"] = []
 
     key = Path(os.environ["RUNNER_TEMP"]) / "nalaro-release.jks"
