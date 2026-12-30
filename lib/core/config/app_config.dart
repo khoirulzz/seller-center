@@ -3,7 +3,7 @@
 abstract final class AppConfig {
   static const String appName = 'Nalaro Seller';
   // Android uses the full four-component public release name; pubspec uses SemVer.
-  static const String appVersion = '26.0.1.1';
+  static const String appVersion = '26.0.1.2';
   static const String defaultApiBaseUrl = String.fromEnvironment(
     'NALARO_API_BASE_URL',
     defaultValue: 'https://nalaro.store',
