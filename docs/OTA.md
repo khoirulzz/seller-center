@@ -47,7 +47,7 @@ baseline itu dipasang pada perangkat. Workflow **Android CI** menghasilkan APK r
    GitHub CLI, jalankan `base64 -w0 nalaro-seller-release.jks | gh secret set
    ANDROID_KEYSTORE_BASE64 --repo khoirulzz/seller-center`.
 5. Buka Actions → **Android OTA** → Run workflow → branch **main**, operation
-   **release**. Untuk rilis saat ini, baseline akan bernama `26.0.1.1+9` dan artifact
+   **release**. Untuk kandidat rilis 26.0.1.2, setelah disetujui, baseline akan bernama `26.0.1.2+10` dan artifact
    **nalaro-seller-center-ota-release-apk**. Unduh dan pasang APK tersebut sekali.
    Nomor versi publik mengikuti `AppConfig.appVersion`, sedangkan build number
    mengikuti `pubspec.yaml`. Workflow memverifikasi keduanya pada APK yang dibangun.
