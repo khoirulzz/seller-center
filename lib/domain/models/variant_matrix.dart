@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:convert';
 
 import 'seller_models.dart';
 
@@ -77,22 +78,33 @@ List<ProductVariant> reconcileVariantGroups(List<VariantGroup> previous,
 
 /// Existing legacy rows retain their SKU IDs and inventory during conversion.
 ({List<VariantGroup> groups, List<ProductVariant> rows}) convertLegacyVariants(List<ProductVariant> variants) {
-  if (variants.length <= 1) {
+  if (variants.isEmpty || (variants.length == 1 &&
+      const {'default', 'standar'}.contains(variants.single.optionLabel.trim().toLowerCase()))) {
     return (groups: [], rows: variants.map((v) => v.copyWith(optionIds: const [])).toList());
   }
+  String bounded(String value, int limit) => value.length > limit ? value.substring(0, limit) : value;
   final seen = <String>{};
   final options = <VariantOption>[];
   for (final variant in variants) {
-    var label = variant.optionLabel;
+    final base = variant.optionLabel.trim().isEmpty ? 'Pilihan' : variant.optionLabel.trim();
+    var label = bounded(base, 160);
     if (!seen.add(label.toLowerCase())) {
-      label = '${label.length > 75 ? label.substring(0, 75) : label} · ${variant.sku}';
+      label = '${bounded(base, 75)} · ${bounded(variant.sku.trim(), 80)}';
       while (!seen.add(label.toLowerCase())) {
-        label = '${label.substring(0, min(label.length, 145))} ${newVariantId().substring(0, 4)}';
+        label = '${bounded(label, 145)} ${newVariantId().substring(0, 4)}';
       }
     }
-    if (label.length > 160) label = label.substring(0, 160);
     options.add(VariantOption(id: newVariantId(), label: label, imageUrl: variant.imageUrl));
   }
   return (groups: [VariantGroup(id: newVariantId(), name: 'Pilihan produk', options: options)],
       rows: [for (var i = 0; i < variants.length; i++) variants[i].copyWith(optionIds: [options[i].id], optionLabel: options[i].label)]);
 }
+
+/// Snapshot of variant structure and non-inventory metadata. Stock revisions are
+/// protected separately by the Worker’s expected_stock contract.
+String variantStructureRevision(Product product) => jsonEncode({
+  'groups': product.variantGroups?.map((g) => g.toJson()).toList(),
+  'rows': (product.variants.toList()..sort((a,b) => (a.id ?? a.sku).compareTo(b.id ?? b.sku)))
+      .map((v) => {'id':v.id,'sku':v.sku,'ids':v.optionIds,'label':v.optionLabel,
+          'status':v.status,'price':v.priceOverrideIdr,'image':v.imageUrl}).toList(),
+});

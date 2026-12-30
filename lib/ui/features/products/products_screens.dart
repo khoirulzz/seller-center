@@ -605,12 +605,12 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
               .whereType<Map<String, dynamic>>()
               .map(ProductVariant.fromJson)
               .toList();
-          if (d['variant_schema'] == 2) {
+          if (d['variant_schema'] == 2 && (original == null || d['variant_base'] == variantStructureRevision(original!))) {
             variantGroups = (d['variant_groups'] as List?)?.whereType<Map<String,dynamic>>().map(VariantGroup.fromJson).toList();
             variants = restored;
             categoryIcon = d['category_icon']?.toString();
-          } else if (original?.variantGroups != null) {
-            error = 'Draft lama tidak memuat kelompok varian terbaru. Varian dari server dipertahankan.';
+          } else if (original?.variantGroups != null || (original != null && d['variant_schema'] == 2)) {
+            error = 'Varian di server berubah sejak draft dibuat. Varian terbaru dipertahankan; periksa sebelum menyimpan.';
           } else if (original != null) {
             // A legacy draft has no stock revision. Never overwrite current
             // inventory using an old value or silently discard current SKUs.
@@ -663,6 +663,7 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
       'primary': primaryImage,
       'gallery': gallery.map((g) => g.toJson()).toList(),
       'variant_schema': 2,
+      'variant_base': original == null ? null : variantStructureRevision(original!),
       'variant_groups': variantGroups?.map((g) => g.toJson()).toList(),
       'category_icon': categoryIcon,
       'variants': variants
@@ -1031,6 +1032,12 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
       error = null;
     });
     try {
+      if (original != null) {
+        final latest = (await widget.appState.repository.fetchProducts(storeId)).where((p) => p.id == original!.id).firstOrNull;
+        if (latest == null || variantStructureRevision(latest) != variantStructureRevision(original!)) {
+          throw const FormatException('Varian berubah di perangkat lain. Kembali dan muat ulang produk sebelum menyimpan.');
+        }
+      }
       final product = Product(
         id: original?.id ?? '',
         slug: NsSlugUtils.normalize(slug.text),
@@ -1510,9 +1517,17 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
                                     enabled: !busy,
                                     tooltip:
                                         'Opsi varian ${variants[i].optionLabel}',
-                                    onSelected: (action) {
+                                    onSelected: (action) async {
                                       if (action == 'edit') editVariant(i);
                                       if (action == 'remove') {
+                                        if (variants[i].id != null) {
+                                          final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+                                            title: const Text('Kecualikan SKU?'),
+                                            content: Text('SKU ${variants[i].sku} akan diarsipkan setelah produk disimpan. Stok riwayatnya tidak dipindahkan ke SKU baru.'),
+                                            actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Kecualikan'))],
+                                          ));
+                                          if (confirmed != true || !mounted) return;
+                                        }
                                         setState(() { variants.removeAt(i); if (variantPage * 20 >= variants.length && variantPage > 0) variantPage--; });
                                         changed();
                                       }

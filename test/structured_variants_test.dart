@@ -46,8 +46,31 @@ void main() {
     expect(row.containsKey('option_ids'), false);
     final converted = convertLegacyVariants(legacy.variants);
     final structured = legacy.copyWith(variantGroups: converted.groups, variants: converted.rows);
-    expect(structured.toPayloadJson()['variant_groups'], []);
-    expect((structured.toPayloadJson()['variants'] as List).single['option_ids'], []);
+    expect(structured.toPayloadJson()['variant_groups'], <Object>[]);
+    expect((structured.toPayloadJson()['variants'] as List).single['option_ids'], <String>[]);
+  });
+
+  test('one named legacy variant keeps its option, long duplicates stay unique', () {
+    final one = convertLegacyVariants([const ProductVariant(id:'a', sku:'MERAH-M', optionLabel:'Merah / M', stockQty:5)]);
+    expect(one.groups.single.options.single.label, 'Merah / M');
+    expect(one.rows.single.id, 'a');
+    expect(one.rows.single.stockQty, 5);
+    final common = List.filled(165, 'X').join();
+    final variants = [for (var i=0;i<3;i++) ProductVariant(id:'id-$i',sku:'sku-$i',optionLabel:'$common$i',stockQty:i)];
+    final converted = convertLegacyVariants(variants);
+    final labels = converted.groups.single.options.map((o) => o.label).toList();
+    expect(labels.toSet().length,3);
+    expect(labels.every((l) => l.length <=160),true);
+    expect(converted.rows.map((v) => v.id),variants.map((v) => v.id));
+    expect(variantCombinations(converted.groups).length,3);
+  });
+
+  test('structural revision excludes inventory but detects stale variant changes', () {
+    final original = Product.fromJson(raw);
+    final stock = original.copyWith(variants:[original.variants.single.copyWith(stockQty: 8)]);
+    final renamed = original.copyWith(variants:[original.variants.single.copyWith(sku:'NEW')]);
+    expect(variantStructureRevision(stock),variantStructureRevision(original));
+    expect(variantStructureRevision(renamed),isNot(variantStructureRevision(original)));
   });
 
   test('adding group preserves stock once and excluded choices remain absent', () {
