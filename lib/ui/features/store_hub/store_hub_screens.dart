@@ -188,6 +188,16 @@ class _StoreSettingsScreenState extends State<StoreSettingsScreen> {
   bool pickup = true, delivery = false, busy = false, dirty = false;
   String? error;
   String? logoUrl, heroUrl, qrisKey;
+  StoreTheme? theme;
+  StoreThemeOptions? themeOptions;
+  List<StoreBanner>? banners;
+  bool get canEdit => !busy && !widget.appState.isOffline &&
+      widget.appState.activeRole.canManageSettings;
+  StoreTheme get selectedTheme => theme ?? StoreTheme.atelier;
+  StorePhotoShape get selectedPhoto => themeOptions?.photo ?? selectedTheme.photo;
+  bool get compact => themeOptions?.compact ?? selectedTheme.compact;
+  bool get pattern => themeOptions?.pattern ?? selectedTheme.pattern;
+
   String get storeId => boundStore.id;
   @override
   void initState() {
@@ -219,6 +229,9 @@ class _StoreSettingsScreenState extends State<StoreSettingsScreen> {
       logoUrl = d.logoUrl;
       heroUrl = d.heroImageUrl;
       qrisKey = d.qrisMediaKey;
+      theme = d.theme;
+      themeOptions = d.themeOptions;
+      banners = d.banners == null ? null : [...d.banners!];
       hydrating = false;
       setState(() => dirty = false);
       widget.appState.setHasUnsavedFormDraft(false);
@@ -268,7 +281,9 @@ class _StoreSettingsScreenState extends State<StoreSettingsScreen> {
     return false;
   }
 
-  Future<void> upload(String target) async {
+  Future<void> upload(String target, {int? bannerIndex}) async {
+    if (!canEdit) return;
+    if (target == 'banner' && bannerIndex == null && (banners?.length ?? 0) >= 5) return;
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
       showDragHandle: true,
@@ -324,7 +339,16 @@ class _StoreSettingsScreenState extends State<StoreSettingsScreen> {
         mimeType: mime,
       );
       if (!mounted) return;
+      if (target == 'banner' && bannerIndex == null) {
+        // Require valid banner text before attaching the uploaded image.
+        await editBanner(StoreBanner(image: media.url, title: ''));
+        return;
+      }
       setState(() {
+        if (target == 'banner' && bannerIndex != null && banners != null &&
+            bannerIndex < banners!.length) {
+          banners![bannerIndex] = banners![bannerIndex].copyWith(image: media.url);
+        }
         if (target == 'logo') logoUrl = media.url;
         if (target == 'hero') heroUrl = media.url;
         if (target == 'qris') qrisKey = media.key;
@@ -372,6 +396,9 @@ class _StoreSettingsScreenState extends State<StoreSettingsScreen> {
       await widget.appState.repository.saveSettings(
         storeId: storeId,
         settings: current!.copyWith(
+          theme: theme,
+          themeOptions: themeOptions,
+          banners: banners,
           storeName: names['name']!.text.trim(),
           storeDescription: names['description']!.text,
           contactPhone: names['phone']!.text.trim(),
@@ -405,6 +432,212 @@ class _StoreSettingsScreenState extends State<StoreSettingsScreen> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  void selectTheme(StoreTheme value) {
+    setState(() {
+      theme = value;
+      themeOptions = value.preset;
+      names['accent']!.text = value.accent;
+    });
+    onDirty();
+  }
+
+  void updateThemeOptions({StorePhotoShape? photo, bool? dense, bool? motif}) {
+    setState(() {
+      theme = selectedTheme;
+      themeOptions = StoreThemeOptions(
+        photo: photo ?? selectedPhoto,
+        compact: dense ?? compact,
+        pattern: motif ?? pattern,
+      );
+    });
+    onDirty();
+  }
+
+  Widget storefrontTheme() => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Tema etalase', style: TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        const Text('Semua tema dapat dipakai untuk produk apa saja. Pilih gaya, lalu sesuaikan warnanya.'),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: StoreTheme.values.map((value) => ChoiceChip(
+            avatar: CircleAvatar(
+              backgroundColor: Color(int.parse(value.accent.substring(1), radix: 16) | 0xff000000),
+            ),
+            label: Text(value.label),
+            selected: selectedTheme == value,
+            onSelected: canEdit ? (selected) {
+              if (selected && selectedTheme != value) selectTheme(value);
+            } : null,
+          )).toList(),
+        ),
+        const SizedBox(height: 8),
+        Text('Cocok untuk: ${selectedTheme.suitableFor}'),
+        const SizedBox(height: 16),
+        DropdownButton<StorePhotoShape>(
+          isExpanded: true,
+          value: selectedPhoto,
+          items: StorePhotoShape.values.map((shape) => DropdownMenuItem(
+            value: shape,
+            child: Text('Foto produk: ${shape.label}'),
+          )).toList(),
+          onChanged: canEdit ? (value) {
+            if (value != null) updateThemeOptions(photo: value);
+          } : null,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Jarak katalog rapat'),
+          value: compact,
+          onChanged: canEdit ? (value) => updateThemeOptions(dense: value) : null,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Motif latar'),
+          value: pattern,
+          onChanged: canEdit ? (value) => updateThemeOptions(motif: value) : null,
+        ),
+        TextButton(
+          onPressed: canEdit ? () => selectTheme(selectedTheme) : null,
+          child: const Text('Pulihkan gaya bawaan'),
+        ),
+      ],
+    );
+
+  Future<void> editBanner(StoreBanner banner, {int? index}) async {
+    final bannerForm = GlobalKey<FormState>();
+    var title = banner.title, label = banner.label, category = banner.category;
+    final result = await showDialog<StoreBanner>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(index == null ? 'Tambah banner promo' : 'Edit banner promo'),
+        scrollable: true,
+        content: Form(
+          key: bannerForm,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                initialValue: title,
+                maxLength: 60,
+                decoration: const InputDecoration(labelText: 'Judul banner'),
+                onChanged: (value) => title = value,
+                validator: (value) => (value ?? '').trim().isEmpty ? 'Isi judul banner.' : null,
+              ),
+              TextFormField(
+                initialValue: label,
+                maxLength: 24,
+                decoration: const InputDecoration(labelText: 'Label (opsional)'),
+                onChanged: (value) => label = value,
+              ),
+              TextFormField(
+                initialValue: category,
+                maxLength: 80,
+                decoration: const InputDecoration(
+                  labelText: 'Kategori produk (opsional)',
+                  helperText: 'Gunakan nama kategori yang sudah dipakai di katalog.',
+                  helperMaxLines: 3,
+                ),
+                onChanged: (value) => category = value,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          FilledButton(
+            onPressed: () {
+              if (!bannerForm.currentState!.validate()) return;
+              Navigator.pop(ctx, banner.copyWith(title: title.trim(),
+                label: label.trim(), category: category.trim()));
+            },
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      banners ??= [];
+      if (index != null) {
+        banners![index] = result;
+      } else if (banners!.length < 5) {
+        banners!.add(result);
+      }
+    });
+    onDirty();
+  }
+
+  void moveBanner(int from, int to) {
+    if (!canEdit || banners == null || to < 0 || to >= banners!.length) return;
+    setState(() {
+      final value = banners!.removeAt(from);
+      banners!.insert(to, value);
+    });
+    onDirty();
+  }
+
+  Widget bannerList() {
+    final list = banners ?? const <StoreBanner>[];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Banner promo (${list.length}/5)', style: const TextStyle(fontWeight: FontWeight.w600)),
+        const Text('Unggah gambar untuk banner yang dapat diurutkan. Gambar utama toko tetap disimpan.'),
+        const SizedBox(height: 8),
+        if (list.isEmpty) const Text('Belum ada banner promo.'),
+        for (var i = 0; i < list.length; i++)
+          Card(
+            margin: const EdgeInsets.only(bottom: 8),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: SizedBox(width: 56, height: 56, child: NsProductImage(
+                    repository: widget.appState.repository, url: list[i].image, label: list[i].title,
+                  )),
+                  title: Text(list[i].title),
+                  subtitle: Text([list[i].label, list[i].category].where((v) => v.isNotEmpty).join(' • ')),
+                  trailing: PopupMenuButton<String>(
+                    enabled: canEdit,
+                    tooltip: 'Kelola banner',
+                    onSelected: (action) {
+                      if (action == 'edit') {
+                        editBanner(list[i], index: i);
+                      } else if (action == 'image') {
+                        upload('banner', bannerIndex: i);
+                      } else if (action == 'up') {
+                        moveBanner(i, i - 1);
+                      } else if (action == 'down') {
+                        moveBanner(i, i + 1);
+                      } else if (action == 'remove') {
+                        setState(() => banners!.removeAt(i));
+                        onDirty();
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(value: 'edit', child: Text('Edit judul dan kategori')),
+                      const PopupMenuItem(value: 'image', child: Text('Ganti gambar')),
+                      if (i > 0) const PopupMenuItem(value: 'up', child: Text('Geser ke atas')),
+                      if (i + 1 < list.length) const PopupMenuItem(value: 'down', child: Text('Geser ke bawah')),
+                      const PopupMenuItem(value: 'remove', child: Text('Hapus dari banner')),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        OutlinedButton.icon(
+          onPressed: canEdit && list.length < 5 ? () => upload('banner') : null,
+          icon: const Icon(Icons.add_photo_alternate_outlined),
+          label: const Text('Tambah banner'),
+        ),
+      ],
+    );
   }
 
   Widget field(String id, String label, {int lines = 1, TextInputType? type}) {
@@ -486,9 +719,7 @@ class _StoreSettingsScreenState extends State<StoreSettingsScreen> {
         trailing: IconButton(
           tooltip: 'Ganti $title',
           icon: const Icon(Icons.upload_outlined),
-          onPressed: busy || !widget.appState.activeRole.canManageSettings
-              ? null
-              : () => upload(target),
+          onPressed: canEdit ? () => upload(target) : null,
         ),
       );
   Widget section(String title, List<Widget> children) => Card(
@@ -550,10 +781,14 @@ class _StoreSettingsScreenState extends State<StoreSettingsScreen> {
                       field('hours', 'Jam operasional'),
                     ]),
                     section('Tampilan toko', [
+                      storefrontTheme(),
+                      const Divider(),
                       field('hero', 'Judul utama toko'),
                       field('accent', 'Warna toko (contoh #171715)'),
                       mediaTile('Logo toko', logoUrl, 'logo'),
-                      mediaTile('Banner toko', heroUrl, 'hero'),
+                      mediaTile('Gambar utama toko', heroUrl, 'hero'),
+                      const Divider(),
+                      bannerList(),
                     ]),
                     section('Pengiriman', [
                       SwitchListTile(

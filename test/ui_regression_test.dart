@@ -94,6 +94,8 @@ class UiRepository extends SellerRepository {
   @override
   Future<List<Product>> fetchProducts(String storeId) async => [product];
   @override
+  Future<ProductPage> fetchProductPage(String storeId, {int page = 1, String query = '', String category = '', String status = 'all', String stock = 'all'}) async => ProductPage(products: [product], categories: [product.category]);
+  @override
   Future<List<InventoryMovement>> fetchInventoryLedger(String storeId) async =>
       [];
   @override

@@ -204,6 +204,29 @@ class GalleryPhoto {
   }
 }
 
+/// A stable option identity, shared by all SKU combinations that use it.
+class VariantOption {
+  const VariantOption({required this.id, required this.label, this.imageUrl});
+  final String id;
+  final String label;
+  final String? imageUrl;
+  factory VariantOption.fromJson(Map<String, dynamic> json) => VariantOption(
+    id: json['id'].toString(), label: json['label'].toString(),
+    imageUrl: json['image_url']?.toString());
+  Map<String, dynamic> toJson() => {'id': id, 'label': label, 'image_url': imageUrl};
+}
+
+class VariantGroup {
+  const VariantGroup({required this.id, required this.name, required this.options});
+  final String id;
+  final String name;
+  final List<VariantOption> options;
+  factory VariantGroup.fromJson(Map<String, dynamic> json) => VariantGroup(
+    id: json['id'].toString(), name: json['name'].toString(),
+    options: (json['options'] as List).whereType<Map<String,dynamic>>().map(VariantOption.fromJson).toList());
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'options': options.map((o) => o.toJson()).toList()};
+}
+
 /// Varian produk (`product_variants`).
 class ProductVariant {
   const ProductVariant({
@@ -215,6 +238,8 @@ class ProductVariant {
     this.reservedQty = 0,
     this.status = 'active',
     this.imageUrl,
+    this.optionIds,
+    this.expectedStock,
   });
 
   final String? id;
@@ -225,6 +250,8 @@ class ProductVariant {
   final int reservedQty;
   final String status;
   final String? imageUrl;
+  final List<String>? optionIds;
+  final int? expectedStock;
 
   int get availableStock => (stockQty - reservedQty).clamp(0, 1000000);
 
@@ -240,6 +267,8 @@ class ProductVariant {
       reservedQty: (json['reserved_qty'] as num?)?.toInt() ?? 0,
       status: (json['status'] ?? 'active').toString(),
       imageUrl: json['image_url']?.toString(),
+      optionIds: (json['option_ids'] as List?)?.map((e) => e.toString()).toList(),
+      expectedStock: (json['expected_stock'] as num?)?.toInt() ?? (json['id'] != null ? (json['stock_qty'] as num?)?.toInt() : null),
     );
   }
 
@@ -249,9 +278,21 @@ class ProductVariant {
         'option_label': optionLabel.trim(),
         'price_override_idr': priceOverrideIdr,
         'stock_qty': stockQty,
+        if (expectedStock != null) 'expected_stock': expectedStock,
+        if (optionIds != null) 'option_ids': optionIds,
         'status': status,
         if (imageUrl != null && imageUrl!.isNotEmpty) 'image_url': imageUrl,
       };
+
+  // Omit unchanged stock on an existing SKU so concurrent orders cannot be overwritten.
+  Map<String, dynamic> toPayloadJson() {
+    final json = toJson();
+    if (id != null && expectedStock == stockQty) {
+      json.remove('stock_qty');
+      json.remove('expected_stock');
+    }
+    return json;
+  }
 
   ProductVariant copyWith({
     String? id,
@@ -264,6 +305,8 @@ class ProductVariant {
     String? status,
     String? imageUrl,
     bool clearImageUrl = false,
+    List<String>? optionIds,
+    int? expectedStock,
   }) {
     return ProductVariant(
       id: id ?? this.id,
@@ -276,6 +319,8 @@ class ProductVariant {
       reservedQty: reservedQty ?? this.reservedQty,
       status: status ?? this.status,
       imageUrl: clearImageUrl ? null : (imageUrl ?? this.imageUrl),
+      optionIds: optionIds ?? this.optionIds,
+      expectedStock: expectedStock ?? this.expectedStock,
     );
   }
 }
@@ -293,6 +338,8 @@ class Product {
     this.gallery = const [],
     required this.status,
     required this.variants,
+    this.variantGroups,
+    this.categoryIcon,
   });
 
   final String id;
@@ -305,6 +352,8 @@ class Product {
   final List<GalleryPhoto> gallery;
   final String status;
   final List<ProductVariant> variants;
+  final List<VariantGroup>? variantGroups;
+  final String? categoryIcon;
 
   int get totalAvailableStock {
     return variants
@@ -342,6 +391,8 @@ class Product {
           .map(GalleryPhoto.fromJson)
           .toList(),
       status: (json['status'] ?? 'draft').toString(),
+      variantGroups: (json['variant_groups'] as List?)?.whereType<Map<String, dynamic>>().map(VariantGroup.fromJson).toList(),
+      categoryIcon: json['category_icon']?.toString(),
       variants: rawVariants
           .whereType<Map<String, dynamic>>()
           .map(ProductVariant.fromJson)
@@ -361,7 +412,9 @@ class Product {
                 : primaryImageUrl,
         'gallery': gallery.map((g) => g.toJson()).toList(),
         'status': status,
-        'variants': variants.map((v) => v.toJson()).toList(),
+        if (variantGroups != null) 'variant_groups': variantGroups!.map((g) => g.toJson()).toList(),
+        if (categoryIcon != null) 'category_icon': categoryIcon!.isEmpty ? null : categoryIcon,
+        'variants': variants.map((v) => v.toPayloadJson()).toList(),
       };
 
   Product copyWith({
@@ -374,6 +427,8 @@ class Product {
     List<GalleryPhoto>? gallery,
     String? status,
     List<ProductVariant>? variants,
+    List<VariantGroup>? variantGroups,
+    String? categoryIcon,
   }) {
     return Product(
       id: id,
@@ -386,8 +441,24 @@ class Product {
       gallery: gallery ?? this.gallery,
       status: status ?? this.status,
       variants: variants ?? this.variants,
+      variantGroups: variantGroups ?? this.variantGroups,
+      categoryIcon: categoryIcon ?? this.categoryIcon,
     );
   }
+}
+
+class ProductPage {
+  const ProductPage({required this.products, this.hasMore = false, this.categories = const [], this.lowStockThreshold = 5});
+  final List<Product> products;
+  final bool hasMore;
+  final List<String> categories;
+  final int lowStockThreshold;
+  factory ProductPage.fromJson(Map<String, dynamic> json) => ProductPage(
+    products: ((json['products'] as List?) ?? []).whereType<Map<String,dynamic>>().map(Product.fromJson).toList(),
+    hasMore: json['hasMore'] == true,
+    categories: ((json['categories'] as List?) ?? []).whereType<Map<String,dynamic>>().map((c) => c['category'].toString()).toList(),
+    lowStockThreshold: (json['low_stock_threshold'] as num?)?.toInt() ?? 5,
+  );
 }
 
 /// Top-level isolate parser untuk daftar produk besar (`compute()`).
@@ -768,9 +839,106 @@ class CustomerSummary {
   }
 }
 
+/// Six storefront styles. Wire values are shared with the web storefront.
+enum StoreTheme {
+  atelier('Kawung', '#6e392d', 'Batik, kerajinan, oleh-oleh', StorePhotoShape.square, false, true),
+  rona('Rona', '#88425a', 'Fashion, kecantikan, aksesori', StorePhotoShape.portrait, false, true),
+  petik('Petik', '#226044', 'Kuliner, sayur, bahan pangan', StorePhotoShape.wide, true, true),
+  pesta('Pesta', '#5934a0', 'Camilan, mainan, hadiah', StorePhotoShape.square, false, true),
+  sumbu('Sumbu', '#18395f', 'Elektronik, otomotif, olahraga', StorePhotoShape.square, true, true),
+  ruang('Ruang', '#393b34', 'Furnitur, dekorasi, karya seni', StorePhotoShape.wide, false, false);
+
+  const StoreTheme(this.label, this.accent, this.suitableFor, this.photo,
+      this.compact, this.pattern);
+
+  final String label, accent, suitableFor;
+  final StorePhotoShape photo;
+  final bool compact, pattern;
+
+  StoreThemeOptions get preset =>
+      StoreThemeOptions(photo: photo, compact: compact, pattern: pattern);
+
+  static StoreTheme? fromWire(Object? value) =>
+      values.where((theme) => theme.name == value).firstOrNull;
+}
+
+enum StorePhotoShape {
+  square('Persegi (1:1)'),
+  portrait('Tegak (4:5)'),
+  wide('Mendatar (4:3)');
+
+  const StorePhotoShape(this.label);
+  final String label;
+
+  static StorePhotoShape? fromWire(Object? value) =>
+      values.where((shape) => shape.name == value).firstOrNull;
+}
+
+/// Options can be partial or absent on stores created before the theme rollout.
+class StoreThemeOptions {
+  const StoreThemeOptions({this.photo, this.compact, this.pattern});
+
+  final StorePhotoShape? photo;
+  final bool? compact, pattern;
+
+  factory StoreThemeOptions.fromJson(Map<String, dynamic> json) =>
+      StoreThemeOptions(
+        photo: StorePhotoShape.fromWire(json['photo']),
+        compact: json['compact'] is bool ? json['compact'] as bool : null,
+        pattern: json['pattern'] is bool ? json['pattern'] as bool : null,
+      );
+
+  Map<String, dynamic> toJson() => {
+    if (photo != null) 'photo': photo!.name,
+    if (compact != null) 'compact': compact,
+    if (pattern != null) 'pattern': pattern,
+  };
+
+  StoreThemeOptions copyWith({
+    StorePhotoShape? photo,
+    bool? compact,
+    bool? pattern,
+  }) => StoreThemeOptions(
+    photo: photo ?? this.photo,
+    compact: compact ?? this.compact,
+    pattern: pattern ?? this.pattern,
+  );
+}
+
+class StoreBanner {
+  const StoreBanner({
+    required this.image,
+    required this.title,
+    this.label = '',
+    this.category = '',
+  });
+  final String image, title, label, category;
+
+  factory StoreBanner.fromJson(Map<String, dynamic> json) => StoreBanner(
+    image: (json['image'] ?? '').toString(),
+    title: (json['title'] ?? '').toString(),
+    label: (json['label'] ?? '').toString(),
+    category: (json['category'] ?? '').toString(),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'image': image,
+    'title': title.trim(),
+    'label': label.trim(),
+    'category': category.trim(),
+  };
+
+  StoreBanner copyWith({String? image, String? title, String? label, String? category}) =>
+      StoreBanner(image: image ?? this.image, title: title ?? this.title,
+        label: label ?? this.label, category: category ?? this.category);
+}
+
 /// Pengaturan toko (`/api/merchant/stores/{sid}/settings`).
 class StoreSettings {
   const StoreSettings({
+    this.theme,
+    this.themeOptions,
+    this.banners,
     this.storeName = '',
     this.storeDescription = '',
     required this.contactPhone,
@@ -789,6 +957,9 @@ class StoreSettings {
     required this.lowStockThreshold,
   });
 
+  final StoreTheme? theme;
+  final StoreThemeOptions? themeOptions;
+  final List<StoreBanner>? banners;
   final String storeName;
   final String storeDescription;
   final String contactPhone;
@@ -828,6 +999,14 @@ class StoreSettings {
     String fallbackStoreDescription = '',
   }) {
     return StoreSettings(
+      theme: StoreTheme.fromWire(json['theme_key']),
+      themeOptions: json['theme_options'] is Map
+          ? StoreThemeOptions.fromJson(Map<String, dynamic>.from(json['theme_options'] as Map))
+          : null,
+      banners: json['banners'] is List
+          ? (json['banners'] as List).whereType<Map>().map((b) =>
+              StoreBanner.fromJson(Map<String, dynamic>.from(b))).toList(growable: false)
+          : null,
       storeName: (json['store_name'] ?? fallbackStoreName).toString(),
       storeDescription:
           (json['store_description'] ?? fallbackStoreDescription).toString(),
@@ -850,6 +1029,9 @@ class StoreSettings {
   }
 
   Map<String, dynamic> toJson() => {
+        if (theme != null) 'theme_key': theme!.name,
+        if (themeOptions != null) 'theme_options': themeOptions!.toJson(),
+        if (banners != null) 'banners': banners!.map((b) => b.toJson()).toList(),
         if (storeName.trim().isNotEmpty) 'store_name': storeName.trim(),
         'store_description': storeDescription,
         'contact_phone': contactPhone.trim(),
@@ -873,6 +1055,9 @@ class StoreSettings {
       };
 
   StoreSettings copyWith({
+    StoreTheme? theme,
+    StoreThemeOptions? themeOptions,
+    List<StoreBanner>? banners,
     String? storeName,
     String? storeDescription,
     String? contactPhone,
@@ -892,6 +1077,9 @@ class StoreSettings {
     int? lowStockThreshold,
   }) {
     return StoreSettings(
+      theme: theme ?? this.theme,
+      themeOptions: themeOptions ?? this.themeOptions,
+      banners: banners ?? this.banners,
       storeName: storeName ?? this.storeName,
       storeDescription: storeDescription ?? this.storeDescription,
       contactPhone: contactPhone ?? this.contactPhone,

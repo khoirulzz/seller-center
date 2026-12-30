@@ -9,9 +9,13 @@ class ProductVariantDialog extends StatefulWidget {
     super.key,
     this.variant,
     required this.otherSkus,
+    this.structured = false,
+    this.uploadPhoto,
   });
   final ProductVariant? variant;
   final Set<String> otherSkus;
+  final bool structured;
+  final Future<String?> Function()? uploadPhoto;
   @override
   State<ProductVariantDialog> createState() => _ProductVariantDialogState();
 }
@@ -20,6 +24,9 @@ class _ProductVariantDialogState extends State<ProductVariantDialog> {
   final form = GlobalKey<FormState>();
   late final TextEditingController sku, label, qty, price;
   late bool active;
+  String? imageUrl;
+  bool uploading = false;
+  String? photoError;
   @override
   void initState() {
     super.initState();
@@ -29,6 +36,7 @@ class _ProductVariantDialogState extends State<ProductVariantDialog> {
     qty = TextEditingController(text: (v?.stockQty ?? 0).toString());
     price = TextEditingController(text: v?.priceOverrideIdr?.toString() ?? '');
     active = v?.status != 'inactive';
+    imageUrl = v?.imageUrl;
   }
 
   @override
@@ -41,7 +49,7 @@ class _ProductVariantDialogState extends State<ProductVariantDialog> {
   }
 
   void submit() {
-    if (!form.currentState!.validate()) return;
+    if (uploading || !form.currentState!.validate()) return;
     final v = widget.variant;
     Navigator.pop(
       context,
@@ -53,7 +61,9 @@ class _ProductVariantDialogState extends State<ProductVariantDialog> {
         reservedQty: v?.reservedQty ?? 0,
         priceOverrideIdr: price.text.isEmpty ? null : int.parse(price.text),
         status: active ? 'active' : 'inactive',
-        imageUrl: v?.imageUrl,
+        imageUrl: imageUrl,
+        optionIds: v?.optionIds,
+        expectedStock: v?.expectedStock,
       ),
     );
   }
@@ -69,7 +79,8 @@ class _ProductVariantDialogState extends State<ProductVariantDialog> {
             children: [
               TextFormField(
                 controller: label,
-                maxLength: 120,
+                readOnly: widget.structured,
+                maxLength: widget.structured ? 650 : 160,
                 textInputAction: TextInputAction.next,
                 decoration: const InputDecoration(
                   labelText: 'Nama pilihan *',
@@ -130,6 +141,25 @@ class _ProductVariantDialogState extends State<ProductVariantDialog> {
                     ? 'Harga maksimal Rp1.000.000.000.'
                     : null,
               ),
+              if (widget.uploadPhoto != null) ...[
+                OutlinedButton.icon(
+                  onPressed: uploading ? null : () async {
+                    setState(() { uploading = true; photoError = null; });
+                    try {
+                      final url = await widget.uploadPhoto!();
+                      if (mounted && url != null) setState(() => imageUrl = url);
+                    } catch (_) {
+                      if (mounted) setState(() => photoError = 'Foto gagal diunggah. Coba lagi.');
+                    } finally {
+                      if (mounted) setState(() => uploading = false);
+                    }
+                  },
+                  icon: const Icon(Icons.upload_file),
+                  label: Text(uploading ? 'Mengunggah…' : imageUrl == null ? 'Unggah foto varian' : 'Ganti foto varian'),
+                ),
+                if (photoError != null) Text(photoError!),
+                if (imageUrl != null) TextButton(onPressed: uploading ? null : () => setState(() => imageUrl = null), child: const Text('Hapus foto varian')),
+              ],
               const SizedBox(height: 8),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
@@ -147,7 +177,7 @@ class _ProductVariantDialogState extends State<ProductVariantDialog> {
             onPressed: () => Navigator.pop(context),
             child: const Text('Batal'),
           ),
-          FilledButton(onPressed: submit, child: const Text('Terapkan')),
+          FilledButton(onPressed: uploading ? null : submit, child: const Text('Terapkan')),
         ],
       );
 }

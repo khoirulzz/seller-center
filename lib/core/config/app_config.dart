@@ -2,14 +2,14 @@
 /// Selaras dengan `.env.production` pada `khoirulzz/nalarostore`.
 abstract final class AppConfig {
   static const String appName = 'Nalaro Seller';
-  static const String appVersion = '1.2.0';
+  static const String appVersion = '1.3.0';
   static const String defaultApiBaseUrl = String.fromEnvironment(
     'NALARO_API_BASE_URL',
-    defaultValue: 'https://store.nalaro.digital',
+    defaultValue: 'https://nalaro.store',
   );
   static const String rootDomain = String.fromEnvironment(
     'NALARO_ROOT_DOMAIN',
-    defaultValue: 'store.nalaro.digital',
+    defaultValue: 'nalaro.store',
   );
 
   /// Konfigurasi publik Firebase Auth proyek `nalarostore` (bukan secret backend).

@@ -400,6 +400,9 @@ class SellerRepository {
   Future<List<Product>> fetchProducts(String storeId) async => _api
       .fetchProducts(bearerToken: await _validBearerToken(), storeId: storeId);
 
+  Future<ProductPage> fetchProductPage(String storeId, {int page = 1, String query = '', String category = '', String status = 'all', String stock = 'all'}) async =>
+    _api.fetchProductPage(bearerToken: await _validBearerToken(), storeId: storeId, page: page, query: query, category: category, status: status, stock: stock);
+
   Future<Product> saveProduct({
     required String storeId,
     required Product product,
@@ -448,6 +451,8 @@ class SellerRepository {
       gallery: updated.gallery,
       status: updated.status,
       variants: updated.variants,
+      variantGroups: updated.variantGroups,
+      categoryIcon: updated.categoryIcon,
     );
   }
 

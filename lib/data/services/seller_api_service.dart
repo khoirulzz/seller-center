@@ -21,7 +21,13 @@ class SellerApiService {
 
   Uri resolveMediaUri(String source) {
     final base = Uri.parse(baseUrl);
-    final uri = base.resolve(source.trim());
+    var uri = base.resolve(source.trim());
+    // Migrate only the known former production media origin, not arbitrary hosts.
+    if (base.origin == 'https://nalaro.store' &&
+        uri.origin == 'https://store.nalaro.digital' &&
+        uri.userInfo.isEmpty && uri.path.startsWith('/api/media/')) {
+      uri = base.replace(path: uri.path, query: uri.hasQuery ? uri.query : null);
+    }
     if (uri.scheme != 'https' || uri.userInfo.isNotEmpty) {
       throw const ApiException(
         message: 'Link foto tidak valid.',
@@ -361,6 +367,15 @@ class SellerApiService {
       return compute(parseProductsIsolate, response.body);
     }
     return parseProductsIsolate(response.body);
+  }
+
+  Future<ProductPage> fetchProductPage({
+    required String bearerToken, required String storeId, int page = 1,
+    String query = '', String category = '', String status = 'all', String stock = 'all',
+  }) async {
+    final json = await _requestJson(method: 'GET', path: '/api/merchant/stores/$storeId/products',
+      bearerToken: bearerToken, query: {'page': '$page', 'q': query, 'category': category, 'status': status, 'stock': stock});
+    return ProductPage.fromJson(json);
   }
 
   Future<String> saveProduct({
