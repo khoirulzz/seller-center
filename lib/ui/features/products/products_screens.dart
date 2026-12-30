@@ -10,6 +10,8 @@ import '../../../core/widgets/ns_widgets.dart';
 import '../../../core/errors/ns_error_mapper.dart';
 import '../../../core/theme/ns_colors.dart';
 import 'product_variant_dialog.dart';
+import 'variant_group_dialog.dart';
+import '../../../domain/models/variant_matrix.dart';
 import 'photo_review_screen.dart';
 
 import 'package:go_router/go_router.dart';
@@ -40,18 +42,22 @@ class _ProductsAndInventoryScreenState
   String? store;
   int revision = -1;
   late String tab;
-  String query = '', status = 'all';
+  String query = '', status = 'all', filterCategory = '';
+  int page = 1, ledgerPage = 1;
+  final stockPages = <String,int>{};
+  Timer? searchDebounce;
   bool lowStock = false;
-  Future<List<Product>>? products;
-  Future<List<InventoryMovement>>? ledger;
+  Future<ProductPage>? products;
+  Future<InventoryPage>? ledger;
   void load() {
+    if (store != widget.appState.activeStore?.id) { page = 1; ledgerPage = 1; filterCategory = ''; stockPages.clear(); }
     store = widget.appState.activeStore?.id;
     revision = widget.appState.storeDataRevision;
     products =
-        store == null ? null : widget.appState.repository.fetchProducts(store!);
+        store == null ? null : widget.appState.repository.fetchProductPage(store!, page: page, query: query, category: filterCategory, status: tab == 'catalog' ? status : 'all', stock: tab == 'stock' && lowStock ? 'low' : 'all');
     ledger = store == null || tab != 'stock'
         ? null
-        : widget.appState.repository.fetchInventoryLedger(store!);
+        : widget.appState.repository.fetchInventoryPage(store!, page: ledgerPage, query: query);
   }
 
   @override
@@ -65,7 +71,7 @@ class _ProductsAndInventoryScreenState
   void changed() {
     if (store != widget.appState.activeStore?.id ||
         revision != widget.appState.storeDataRevision) {
-      setState(load);
+      setState(() { stockPages.clear(); load(); });
     }
   }
 
@@ -82,8 +88,17 @@ class _ProductsAndInventoryScreenState
 
   @override
   void dispose() {
+    searchDebounce?.cancel();
     widget.appState.removeListener(changed);
     super.dispose();
+  }
+
+  List<ProductVariant> stockRows(Product product, int threshold) {
+    final rows = product.variants.where((v) => !lowStock || (v.status == 'active' && v.availableStock <= threshold)).toList();
+    final q = query.toLowerCase();
+    return q.isEmpty || product.name.toLowerCase().contains(q)
+        ? rows
+        : rows.where((v) => v.sku.toLowerCase().contains(q) || v.optionLabel.toLowerCase().contains(q)).toList();
   }
 
   Future<void> archive(Product product) async {
@@ -211,6 +226,9 @@ class _ProductsAndInventoryScreenState
               selected: {tab},
               onSelectionChanged: (value) => setState(() {
                 tab = value.first;
+                page = 1;
+                ledgerPage = 1;
+                stockPages.clear();
                 load();
               }),
             ),
@@ -220,7 +238,12 @@ class _ProductsAndInventoryScreenState
                 prefixIcon: Icon(Icons.search),
                 hintText: 'Cari produk atau SKU',
               ),
-              onChanged: (v) => setState(() => query = v.trim().toLowerCase()),
+              onChanged: (v) {
+                searchDebounce?.cancel();
+                searchDebounce = Timer(const Duration(milliseconds: 300), () {
+                  if (mounted) setState(() { query = v.trim(); page = 1; ledgerPage = 1; stockPages.clear(); load(); });
+                });
+              },
             ),
             const SizedBox(height: 12),
             if (tab == 'catalog') ...[
@@ -236,7 +259,7 @@ class _ProductsAndInventoryScreenState
                             s == 'all' ? 'Semua' : NsStatusDictionary.label(s),
                           ),
                           selected: status == s,
-                          onSelected: (_) => setState(() => status = s),
+                          onSelected: (_) => setState(() { status = s; page = 1; load(); }),
                         ),
                       ),
                   ],
@@ -247,9 +270,9 @@ class _ProductsAndInventoryScreenState
                 title: const Text('Hanya stok menipis'),
                 value: lowStock,
                 contentPadding: EdgeInsets.zero,
-                onChanged: (v) => setState(() => lowStock = v),
+                onChanged: (v) => setState(() { lowStock = v; page = 1; stockPages.clear(); load(); }),
               ),
-            FutureBuilder<List<Product>>(
+            FutureBuilder<ProductPage>(
               future: products,
               builder: (context, snap) {
                 if (snap.connectionState != ConnectionState.done)
@@ -266,23 +289,19 @@ class _ProductsAndInventoryScreenState
                       onPressed: () => setState(load),
                     ),
                   );
-                final items = (snap.data ?? [])
-                    .where(
-                      (p) =>
-                          (tab != 'catalog' ||
-                              status == 'all' ||
-                              p.status == status) &&
-                          (p.name.toLowerCase().contains(query) ||
-                              p.variants.any(
-                                (v) => v.sku.toLowerCase().contains(query),
-                              )) &&
-                          (tab != 'stock' ||
-                              !lowStock ||
-                              p.variants.any((v) => v.availableStock <= 5)),
-                    )
-                    .toList();
+                final result = snap.data ?? const ProductPage(products: []);
+                final items = result.products;
+                final categories = <String>{...result.categories, if (filterCategory.isNotEmpty) filterCategory}.toList();
+                final filter = DropdownButtonFormField<String>(
+                  initialValue: filterCategory,
+                  decoration: const InputDecoration(labelText: 'Kategori'),
+                  isExpanded: true,
+                  items: [const DropdownMenuItem(value: '', child: Text('Semua kategori')),
+                    for (final key in categories) DropdownMenuItem(value: key, child: Text(key, overflow: TextOverflow.ellipsis))],
+                  onChanged: (value) => setState(() { filterCategory = value ?? ''; page = 1; stockPages.clear(); load(); }),
+                );
                 if (items.isEmpty)
-                  return NsEmptyState(
+                  return Column(children: [filter, NsEmptyState(
                     iconName: 'box',
                     title: query.isEmpty
                         ? 'Belum ada produk pada pilihan ini'
@@ -295,9 +314,11 @@ class _ProductsAndInventoryScreenState
                         ? 'Tambah produk'
                         : null,
                     onAction: () => context.push('/produk/editor'),
-                  );
+                  ), if (page > 1) TextButton(onPressed: () => setState(() { page--; load(); }), child: const Text('Halaman sebelumnya'))]);
                 return Column(
                   children: [
+                    filter,
+                    if (tab == 'stock' && lowStock) Text('Batas stok menipis: ${result.lowStockThreshold}'),
                     for (final p in items) ...[
                       if (tab == 'catalog')
                         ListTile(
@@ -325,7 +346,7 @@ class _ProductsAndInventoryScreenState
                             onSelected: (action) {
                               if (action == 'edit')
                                 context.push(
-                                  '/produk/editor?id=${Uri.encodeQueryComponent(p.id)}',
+                                  Uri(path:'/produk/editor', queryParameters:{'id':p.id,'q':p.variants.firstOrNull?.sku ?? p.name}).toString(),
                                 );
                               if (action == 'archive') archive(p);
                             },
@@ -343,7 +364,7 @@ class _ProductsAndInventoryScreenState
                             ],
                           ),
                           onTap: () => context.push(
-                            '/produk/editor?id=${Uri.encodeQueryComponent(p.id)}',
+                            Uri(path:'/produk/editor', queryParameters:{'id':p.id,'q':p.variants.firstOrNull?.sku ?? p.name}).toString(),
                           ),
                         )
                       else ...[
@@ -353,7 +374,7 @@ class _ProductsAndInventoryScreenState
                             'Tersedia ${p.totalAvailableStock} • Dipesan ${p.totalReservedStock}',
                           ),
                         ),
-                        for (final v in p.variants)
+                        for (final v in stockRows(p, result.lowStockThreshold).skip((stockPages[p.id] ?? 0) * 20).take(20))
                           ListTile(
                             contentPadding: const EdgeInsets.only(left: 22),
                             title: Text('${v.optionLabel} • ${v.sku}'),
@@ -368,9 +389,20 @@ class _ProductsAndInventoryScreenState
                               child: Text('${v.availableStock} tersedia'),
                             ),
                           ),
+                        if (stockRows(p, result.lowStockThreshold).length > 20)
+                          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                            IconButton(tooltip:'SKU sebelumnya', onPressed: (stockPages[p.id] ?? 0) == 0 ? null : () => setState(() => stockPages[p.id] = (stockPages[p.id] ?? 0) - 1), icon:const Icon(Icons.chevron_left)),
+                            Text('${(stockPages[p.id] ?? 0) + 1} / ${(stockRows(p, result.lowStockThreshold).length / 20).ceil()} SKU'),
+                            IconButton(tooltip:'SKU berikutnya', onPressed: ((stockPages[p.id] ?? 0) + 1) * 20 >= stockRows(p, result.lowStockThreshold).length ? null : () => setState(() => stockPages[p.id] = (stockPages[p.id] ?? 0) + 1), icon:const Icon(Icons.chevron_right)),
+                          ]),
                       ],
                       const Divider(height: 1),
                     ],
+                    Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      IconButton(tooltip: 'Sebelumnya', onPressed: page == 1 ? null : () => setState(() { page--; load(); }), icon: const Icon(Icons.chevron_left)),
+                      Text('Halaman $page'),
+                      IconButton(tooltip: 'Selanjutnya', onPressed: !result.hasMore ? null : () => setState(() { page++; load(); }), icon: const Icon(Icons.chevron_right)),
+                    ]),
                   ],
                 );
               },
@@ -390,7 +422,7 @@ class _ProductsAndInventoryScreenState
                   border: Border.all(color: NsColors.borderDefault),
                   borderRadius: BorderRadius.circular(18),
                 ),
-                child: FutureBuilder<List<InventoryMovement>>(
+                child: FutureBuilder<InventoryPage>(
                   future: ledger,
                   builder: (context, snap) {
                     if (snap.connectionState != ConnectionState.done)
@@ -403,8 +435,9 @@ class _ProductsAndInventoryScreenState
                         padding: EdgeInsets.symmetric(vertical: 16),
                         child: Text('Riwayat belum dapat dimuat. Tarik ke bawah untuk mencoba lagi.'),
                       );
-                    final movements = (snap.data ?? []).take(50).toList();
-                    if (movements.isEmpty)
+                    final result = snap.data ?? const InventoryPage(movements: []);
+                    final movements = result.movements;
+                    if (movements.isEmpty && ledgerPage == 1)
                       return const Padding(
                         padding: EdgeInsets.symmetric(vertical: 22),
                         child: Row(
@@ -442,6 +475,11 @@ class _ProductsAndInventoryScreenState
                             ),
                           ),
                         ],
+                        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                          IconButton(tooltip:'Riwayat sebelumnya', onPressed: ledgerPage == 1 ? null : () => setState(() { ledgerPage--; ledger = widget.appState.repository.fetchInventoryPage(store!,page:ledgerPage,query:query); }), icon: const Icon(Icons.chevron_left)),
+                          Text('Halaman $ledgerPage'),
+                          IconButton(tooltip:'Riwayat berikutnya', onPressed: !result.hasMore ? null : () => setState(() { ledgerPage++; ledger = widget.appState.repository.fetchInventoryPage(store!,page:ledgerPage,query:query); }), icon: const Icon(Icons.chevron_right)),
+                        ]),
                       ],
                     );
                   },
@@ -458,9 +496,11 @@ class ProductEditorScreen extends StatefulWidget {
     super.key,
     required this.appState,
     this.productId,
+    this.productSearchHint = '',
   });
   final SellerAppState appState;
   final String? productId;
+  final String productSearchHint;
   @override
   State<ProductEditorScreen> createState() => _ProductEditorScreenState();
 }
@@ -480,9 +520,12 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
   late final String storeId, userId;
   Product? original;
   List<ProductVariant> variants = [
-    const ProductVariant(sku: 'UTAMA', optionLabel: 'Standar', stockQty: 0),
+    const ProductVariant(sku: 'UTAMA', optionLabel: 'Standar', stockQty: 0, optionIds: []),
   ];
   List<GalleryPhoto> gallery = [];
+  List<VariantGroup>? variantGroups = const [];
+  String? categoryIcon;
+  int variantPage = 0;
   final previews = <String, Uint8List>{};
   String? primaryImage, error;
   Uint8List? pendingPreview;
@@ -521,9 +564,8 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
   Future<void> init() async {
     try {
       if (widget.productId != null) {
-        final all = await widget.appState.repository.fetchProducts(storeId);
+        final p = await widget.appState.repository.fetchProductById(storeId,widget.productId!,query:widget.productSearchHint);
         if (!mounted) return;
-        final p = all.where((p) => p.id == widget.productId).firstOrNull;
         if (p == null)
           throw const FormatException(
             'Produk sudah tidak tersedia. Kembali dan muat ulang katalog.',
@@ -536,6 +578,8 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
         price.text = p.priceIdr.toString();
         status = p.status;
         variants = [...p.variants];
+        variantGroups = p.variantGroups;
+        categoryIcon = p.categoryIcon;
         gallery = [...p.gallery];
         primaryImage = p.primaryImageUrl;
         slugEdited = true;
@@ -581,10 +625,24 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
               .whereType<Map<String, dynamic>>()
               .map(GalleryPhoto.fromJson)
               .toList();
-          variants = ((d['variants'] as List?) ?? [])
+          final restored = ((d['variants'] as List?) ?? [])
               .whereType<Map<String, dynamic>>()
               .map(ProductVariant.fromJson)
               .toList();
+          if (d['variant_schema'] == 2 && (original == null || d['variant_base'] == variantStructureRevision(original!))) {
+            variantGroups = (d['variant_groups'] as List?)?.whereType<Map<String,dynamic>>().map(VariantGroup.fromJson).toList();
+            variants = original == null ? restored : rebaseDraftVariantInventory(restored, original!.variants);
+            categoryIcon = d['category_icon']?.toString();
+          } else if (original?.variantGroups != null || (original != null && d['variant_schema'] == 2)) {
+            error = 'Varian di server berubah sejak draft dibuat. Varian terbaru dipertahankan; periksa sebelum menyimpan.';
+          } else if (original != null) {
+            // A legacy draft has no stock revision. Never overwrite current
+            // inventory using an old value or silently discard current SKUs.
+            error = 'Draft lama dimuat. Periksa ulang varian dan stok yang diambil dari server.';
+          } else {
+            variantGroups = null;
+            variants = restored;
+          }
           dirty = true;
           draftSavedAt = draft.updatedAt;
           slugEdited = true;
@@ -628,6 +686,10 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
       'status': status,
       'primary': primaryImage,
       'gallery': gallery.map((g) => g.toJson()).toList(),
+      'variant_schema': 2,
+      'variant_base': original == null ? null : variantStructureRevision(original!),
+      'variant_groups': variantGroups?.map((g) => g.toJson()).toList(),
+      'category_icon': categoryIcon,
       'variants': variants
           .map((v) => {...v.toJson(), 'reserved_qty': v.reservedQty})
           .toList(),
@@ -896,12 +958,59 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
     if (mounted) setState(() => uploading = false);
   }
 
+  Future<String?> uploadVariantPhoto() async {
+    final file = await picker.pickImage(source: ImageSource.gallery, maxWidth: 1800, maxHeight: 1800, imageQuality: 85);
+    if (file == null) return null;
+    final bytes = await file.readAsBytes();
+    if (bytes.isEmpty || bytes.length > AppConfig.maxMediaUploadBytes) throw const FormatException('Foto maksimal 5 MB.');
+    String? mime;
+    if (bytes.length >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8) mime = 'image/jpeg';
+    if (bytes.length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4e && bytes[3] == 0x47) mime = 'image/png';
+    if (bytes.length >= 12 && String.fromCharCodes(bytes.sublist(0,4)) == 'RIFF' && String.fromCharCodes(bytes.sublist(8,12)) == 'WEBP') mime = 'image/webp';
+    if (mime == null) throw const FormatException('Gunakan JPG, PNG, atau WebP.');
+    final result = await widget.appState.repository.uploadMediaBytes(storeId: storeId, bytes: bytes, mimeType: mime);
+    if (result.url.isEmpty) throw const FormatException('Foto belum berhasil diunggah.');
+    return result.url;
+  }
+
+  Future<void> changeGroups({bool regenerate = false}) async {
+    if (busy || !widget.appState.activeRole.canManageCatalog) return;
+    final converted = variantGroups == null
+        ? convertLegacyVariants(variants)
+        : (groups: variantGroups!, rows: variants);
+    final next = regenerate ? converted.groups : await showDialog<List<VariantGroup>>(
+      context: context, barrierDismissible: false,
+      builder: (_) => VariantGroupDialog(groups: converted.groups, upload: uploadVariantPhoto));
+    if (!mounted || next == null) return;
+    try {
+      final rows = reconcileVariantGroups(converted.groups, converted.rows, next, regenerate: regenerate);
+      if (rows.isEmpty) throw const FormatException('Aktifkan kembali minimal satu kombinasi.');
+      final retained = rows.map((r) => r.id).whereType<String>().toSet();
+      final removed = converted.rows.where((r) => r.id != null && !retained.contains(r.id)).toList();
+      if (removed.any((r) => r.reservedQty > 0)) throw const FormatException('Kombinasi yang masih dipesan tidak dapat dihapus.');
+      if (removed.isNotEmpty) {
+        final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+          title: const Text('Ubah kombinasi?'),
+          content: Text('${removed.length} SKU lama akan diarsipkan beserta stoknya. Kombinasi yang tetap cocok mempertahankan SKU dan stok.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lanjutkan'))]));
+        if (confirmed != true || !mounted) return;
+      }
+      setState(() { variantGroups = next; variants = rows; variantPage = 0; });
+      changed();
+    } on FormatException catch (e) {
+      setState(() => error = e.message);
+    }
+  }
+
   Future<void> editVariant([int? index]) async {
     if (busy || !widget.appState.activeRole.canManageCatalog) return;
     final result = await showDialog<ProductVariant>(
       context: context,
       builder: (_) => ProductVariantDialog(
         variant: index == null ? null : variants[index],
+        structured: variantGroups != null,
+        uploadPhoto: uploadVariantPhoto,
         otherSkus: variants
             .asMap()
             .entries
@@ -947,6 +1056,13 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
       error = null;
     });
     try {
+      if (original != null) {
+        final latest = await widget.appState.repository.fetchProductById(storeId,original!.id,query: original!.variants.firstOrNull?.sku ?? original!.name);
+        if (latest == null || variantStructureRevision(latest) != variantStructureRevision(original!)) {
+          throw const FormatException('Varian berubah di perangkat lain. Kembali dan muat ulang produk sebelum menyimpan.');
+        }
+      }
+      if (!mounted) return;
       final product = Product(
         id: original?.id ?? '',
         slug: NsSlugUtils.normalize(slug.text),
@@ -958,6 +1074,8 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
         gallery: [...gallery],
         status: status,
         variants: [...variants],
+        variantGroups: variantGroups,
+        categoryIcon: categoryIcon == original?.categoryIcon && category.text.trim() != original?.category ? null : categoryIcon,
       );
       await widget.appState.repository.saveProduct(
         storeId: storeId,
@@ -1180,6 +1298,17 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
                                   ? 'Isi kategori produk.'
                                   : null,
                             ),
+                            DropdownButtonFormField<String>(
+                              initialValue: categoryIcon ?? 'keep',
+                              isExpanded: true,
+                              decoration: const InputDecoration(labelText: 'Ikon kategori', helperText: 'Ikon berlaku untuk kategori ini di toko.'),
+                              items: [
+                                const DropdownMenuItem(value: 'keep', child: Text('Pertahankan ikon yang ada')),
+                                const DropdownMenuItem(value: '', child: Text('Tanpa ikon')),
+                                for (final key in const <String>['dompet', 'jam-tangan', 'kacamata', 'sandal', 'sepatu', 'tas', 'topi', 'celana-batik', 'dress-batik', 'kain-batik', 'kebaya', 'kemeja-batik', 'sarung-batik', 'baju-koko', 'gamis', 'hijab', 'mukena', 'peci', 'sajadah', 'sarung', 'celana', 'dress', 'hoodie', 'jaket', 'kaos', 'kemeja', 'rok', 'lipstik', 'parfum', 'sabun', 'skincare', 'ayam-goreng', 'bakso', 'kue', 'mie', 'nasi', 'roti', 'sate', 'air-mineral', 'es-teh', 'jus', 'kopi', 'susu', 'teh', 'hadiah', 'kerajinan', 'panci', 'semua', 'tanaman', 'beras', 'buah', 'bumbu', 'minyak-goreng', 'sayur', 'telur', 'biskuit', 'cokelat', 'donat', 'es-krim', 'keripik', 'permen']) DropdownMenuItem(value: key, child: Text(key.replaceAll('-', ' '))),
+                              ],
+                              onChanged: busy || !widget.appState.activeRole.canManageCatalog ? null : (value) { setState(() => categoryIcon = value == 'keep' ? null : value); changed(); },
+                            ),
                             const SizedBox(height: 18),
                             TextFormField(
                               controller: price,
@@ -1389,9 +1518,17 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
                         ),
                         section(
                           'Varian & stok',
-                          'Tanpa pilihan ukuran/warna? Gunakan varian Standar. Stok 0 berarti habis.',
+                          'Atur kelompok, pilihan, SKU, harga, stok, dan foto. Tanpa kelompok berarti satu SKU.',
                           [
-                            for (var i = 0; i < variants.length; i++)
+                            OutlinedButton.icon(
+                              onPressed: busy || !widget.appState.activeRole.canManageCatalog ? null : () => changeGroups(),
+                              icon: const Icon(Icons.tune),
+                              label: Text(variantGroups == null ? 'Ubah ke kelompok varian' : 'Atur ${variantGroups!.length} kelompok'),
+                            ),
+                            if (variantGroups != null && variantGroups!.isNotEmpty)
+                              OutlinedButton.icon(onPressed: busy || !widget.appState.activeRole.canManageCatalog ? null : () => changeGroups(regenerate: true), icon: const Icon(Icons.refresh), label: const Text('Pulihkan kombinasi yang dikecualikan')),
+                            Text('${variants.length} kombinasi'),
+                            for (var i = variantPage * 20; i < variants.length && i < (variantPage + 1) * 20; i++)
                               Card(
                                 margin: const EdgeInsets.only(bottom: 10),
                                 child: ListTile(
@@ -1402,13 +1539,21 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
                                   isThreeLine: true,
                                   onTap: () => editVariant(i),
                                   trailing: PopupMenuButton<String>(
-                                    enabled: !busy,
+                                    enabled: !busy && widget.appState.activeRole.canManageCatalog,
                                     tooltip:
                                         'Opsi varian ${variants[i].optionLabel}',
-                                    onSelected: (action) {
+                                    onSelected: (action) async {
                                       if (action == 'edit') editVariant(i);
                                       if (action == 'remove') {
-                                        setState(() => variants.removeAt(i));
+                                        if (variants[i].id != null) {
+                                          final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+                                            title: const Text('Kecualikan SKU?'),
+                                            content: Text('SKU ${variants[i].sku} akan diarsipkan setelah produk disimpan. Stok riwayatnya tidak dipindahkan ke SKU baru.'),
+                                            actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Kecualikan'))],
+                                          ));
+                                          if (confirmed != true || !mounted) return;
+                                        }
+                                        setState(() { variants.removeAt(i); if (variantPage * 20 >= variants.length && variantPage > 0) variantPage--; });
                                         changed();
                                       }
                                     },
@@ -1421,14 +1566,22 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
                                           variants[i].reservedQty == 0)
                                         const PopupMenuItem(
                                           value: 'remove',
-                                          child: Text('Hapus varian'),
+                                          child: Text('Kecualikan kombinasi'),
                                         ),
                                     ],
                                   ),
                                 ),
                               ),
-                            OutlinedButton.icon(
-                              onPressed: busy || variants.length >= 100
+                            if (variants.length > 20) Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                IconButton(tooltip: 'Sebelumnya', onPressed: variantPage == 0 ? null : () => setState(() => variantPage--), icon: const Icon(Icons.chevron_left)),
+                                Text('${variantPage + 1} / ${(variants.length / 20).ceil()}'),
+                                IconButton(tooltip: 'Berikutnya', onPressed: (variantPage + 1) * 20 >= variants.length ? null : () => setState(() => variantPage++), icon: const Icon(Icons.chevron_right)),
+                              ],
+                            ),
+                            if (variantGroups == null) OutlinedButton.icon(
+                              onPressed: busy || !widget.appState.activeRole.canManageCatalog || variants.length >= 500
                                   ? null
                                   : () => editVariant(),
                               icon: const Icon(Icons.add),

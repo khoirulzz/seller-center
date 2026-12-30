@@ -6,6 +6,16 @@ import 'package:http/testing.dart';
 import 'package:nalaro_seller_center/data/services/seller_api_service.dart';
 
 void main() {
+  test('known legacy production media migrates to canonical host only', () {
+    final api = SellerApiService(baseUrl: 'https://nalaro.store');
+    final uri = api.resolveMediaUri('https://store.nalaro.digital/api/media/shop/p.jpg');
+    expect(uri.toString(), 'https://nalaro.store/api/media/shop/p.jpg');
+    expect(api.isPrivateMedia(uri), true);
+    expect(api.isPrivateMedia(api.resolveMediaUri('https://store.nalaro.digital.evil.test/api/media/shop/p.jpg')), false);
+    final staging = SellerApiService(baseUrl: 'https://staging.example.test');
+    expect(staging.isPrivateMedia(staging.resolveMediaUri('https://store.nalaro.digital/api/media/shop/p.jpg')), false);
+  });
+
   test(
     'private images authenticate only to configured API media origin',
     () async {
