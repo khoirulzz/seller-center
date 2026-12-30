@@ -4,8 +4,48 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nalaro_seller_center/data/services/seller_api_service.dart';
+import 'package:nalaro_seller_center/core/errors/api_exception.dart';
+import 'package:nalaro_seller_center/core/errors/ns_error_mapper.dart';
 
 void main() {
+  test('network write failure is ambiguous and is never automatically retried', () async {
+    var requests = 0;
+    final api = SellerApiService(
+      baseUrl: 'https://example.test',
+      httpClient: MockClient((request) async {
+        requests++;
+        throw http.ClientException('Connection lost', request.url);
+      }),
+    );
+    await expectLater(
+      api.reviewOrderPayment(bearerToken: 'token', storeId: 'shop-a', orderId: 'o1', decision: 'verified', note: ''),
+      throwsA(isA<ApiException>()
+        .having((e) => e.machineCode, 'machineCode', 'WRITE_RESULT_UNKNOWN')
+        .having((e) => NsErrorMapper.toUserMessage(e), 'message', contains('mungkin sudah diproses'))),
+    );
+    expect(requests, 1);
+    await expectLater(
+      api.fetchCurrentUser('token'),
+      throwsA(isA<ApiException>()
+        .having((e) => e.isOffline, 'isOffline', true)
+        .having((e) => NsErrorMapper.toUserMessage(e), 'message', contains('Periksa jaringan'))),
+    );
+    expect(requests, 2);
+  });
+
+  test('unreadable successful mutation response is not reported as a certainty', () async {
+    final api = SellerApiService(
+      baseUrl: 'https://example.test',
+      httpClient: MockClient((request) async => http.Response('<unexpected>', 200)),
+    );
+    await expectLater(
+      api.reviewOrderPayment(bearerToken: 'token', storeId: 'shop-a', orderId: 'o1', decision: 'verified', note: ''),
+      throwsA(isA<ApiException>()
+        .having((e) => e.machineCode, 'machineCode', 'WRITE_RESULT_UNKNOWN')
+        .having((e) => NsErrorMapper.toUserMessage(e), 'message', contains('Periksa data terbaru'))),
+    );
+  });
+
   test(
     'payment review sends exact backend decision with tenant-scoped path',
     () async {
