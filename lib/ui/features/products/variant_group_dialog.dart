@@ -32,6 +32,7 @@ class _VariantGroupDialogState extends State<VariantGroupDialog> {
   }
   @override
   Widget build(BuildContext context) => AlertDialog(
+    insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
     title: const Text('Kelompok varian'),
     scrollable: true,
     content: SizedBox(width: 420, child: Column(
@@ -44,7 +45,7 @@ class _VariantGroupDialogState extends State<VariantGroupDialog> {
           Row(children: [
             Expanded(child: TextFormField(key: ValueKey(groups[i].id),
               initialValue: groups[i].name, maxLength: 60, enabled: !uploading,
-              decoration: const InputDecoration(labelText: 'Nama kelompok'),
+              decoration: const InputDecoration(labelText: 'Nama kelompok', counterText: ''),
               onChanged: (name) => replaceGroup(i, VariantGroup(id: groups[i].id, name: name, options: groups[i].options)))),
             IconButton(tooltip: 'Hapus kelompok', onPressed: uploading ? null : () => setState(() => groups.removeAt(i)), icon: const Icon(Icons.delete_outline)),
           ]),
@@ -52,7 +53,7 @@ class _VariantGroupDialogState extends State<VariantGroupDialog> {
             Row(children: [
               Expanded(child: TextFormField(key: ValueKey(groups[i].options[j].id),
                 initialValue: groups[i].options[j].label, maxLength: 160, enabled: !uploading,
-                decoration: const InputDecoration(labelText: 'Nama pilihan'),
+                decoration: const InputDecoration(labelText: 'Nama pilihan', counterText: ''),
                 onChanged: (label) => replaceOption(i, j, VariantOption(id: groups[i].options[j].id, label: label, imageUrl: groups[i].options[j].imageUrl)))),
               IconButton(tooltip: 'Hapus pilihan', icon: const Icon(Icons.close), onPressed: uploading || groups[i].options.length <= 1 ? null : () {
                 final group = groups[i];

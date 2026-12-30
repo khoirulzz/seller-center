@@ -577,6 +577,9 @@ void main() {
         await tester.ensureVisible(target);
         await tester.pumpAndSettle();
       }
+      await reveal(find.text('Tampilan toko'));
+      await tester.tap(find.text('Tampilan toko'));
+      await tester.pumpAndSettle();
       await reveal(find.text('Rona'));
       await tester.tap(find.text('Rona'));
       await tester.pumpAndSettle();
