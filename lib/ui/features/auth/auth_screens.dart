@@ -257,7 +257,7 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Kami mengirim tautan verifikasi ke ${widget.appState.user?.email ?? 'email akunmu'}. Buka tautannya lalu kembali ke aplikasi.',
+                    'Periksa tautan verifikasi di ${widget.appState.user?.email ?? 'email akunmu'}, termasuk folder spam. Jika belum ada, kirim ulang email di bawah. Buka tautannya lalu kembali ke aplikasi.',
                   ),
                   if (message != null)
                     Padding(
