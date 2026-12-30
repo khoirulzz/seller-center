@@ -1,0 +1,90 @@
+import unittest
+
+from release_version import PACKAGE_ID
+from sign_release_apks import (
+    APK_NAMES,
+    EXPECTED_CERT_SHA256,
+    SigningError,
+    parse_signer_sha256,
+    verify_fingerprint,
+    verify_source_manifest,
+)
+
+OTHER = "f" * 64
+
+
+class SignerCertificateTest(unittest.TestCase):
+    def test_legacy_numbered_signer(self):
+        output = f"Verifies\nSigner #1 certificate SHA-256 digest: {EXPECTED_CERT_SHA256}\n"
+        self.assertEqual(parse_signer_sha256(output), EXPECTED_CERT_SHA256)
+
+    def test_modern_sdk_range_and_stderr(self):
+        output = (
+            f"Signer (minSdkVersion=24, maxSdkVersion=32) certificate SHA-256 digest: {EXPECTED_CERT_SHA256}\n"
+            f"Signer (minSdkVersion=33, maxSdkVersion=2147483647) certificate SHA-256 digest: {EXPECTED_CERT_SHA256}\n"
+        )
+        self.assertEqual(parse_signer_sha256("Verifies\n", output), EXPECTED_CERT_SHA256)
+
+    def test_uppercase_colon_format_and_duplicate(self):
+        colon = ":".join(EXPECTED_CERT_SHA256[i:i+2].upper() for i in range(0, 64, 2))
+        output = f"Signer #1 certificate SHA256 fingerprint: {colon}\n"
+        self.assertEqual(parse_signer_sha256(output, output), EXPECTED_CERT_SHA256)
+
+    def test_no_substitute_for_signer_certificate(self):
+        for output in [
+            f"Signer #1 public key SHA-256 digest: {EXPECTED_CERT_SHA256}",
+            f"Source Stamp Signer certificate SHA-256 digest: {EXPECTED_CERT_SHA256}",
+            "Verifies",
+            "Signer #1 certificate SHA-256 digest: malformed",
+        ]:
+            with self.subTest(output=output), self.assertRaises(SigningError):
+                parse_signer_sha256(output)
+
+    def test_source_stamp_ignored_but_distinct_signers_rejected(self):
+        signer = f"Signer #1 certificate SHA-256 digest: {EXPECTED_CERT_SHA256}\n"
+        self.assertEqual(parse_signer_sha256(signer + f"Source Stamp Signer certificate SHA-256 digest: {OTHER}"), EXPECTED_CERT_SHA256)
+        with self.assertRaises(SigningError):
+            parse_signer_sha256(signer, f"Signer #2 certificate SHA-256 digest: {OTHER}")
+
+    def test_expected_fingerprint_is_pinned(self):
+        self.assertEqual(verify_fingerprint(EXPECTED_CERT_SHA256), EXPECTED_CERT_SHA256)
+        with self.assertRaises(SigningError):
+            verify_fingerprint(OTHER)
+
+
+class ReleaseMetadataTest(unittest.TestCase):
+    def setUp(self):
+        self.observed = {name: {"package": PACKAGE_ID, "version_name": "26.0.1.1", "version_code": 9}
+                         for name in APK_NAMES}
+        self.manifest = {
+            "version_name": "26.0.1.1", "version_code": 9,
+            "apks": [dict(file=name, **entry) for name, entry in self.observed.items()],
+        }
+
+    def test_all_abis_match(self):
+        self.assertEqual(verify_source_manifest(self.observed, self.manifest), ("26.0.1.1", 9))
+
+    def test_reject_missing_or_wrong_abi(self):
+        observed = dict(self.observed)
+        observed.pop(next(iter(observed)))
+        with self.assertRaises(SigningError):
+            verify_source_manifest(observed, self.manifest)
+
+    def test_reject_different_versions(self):
+        observed = dict(self.observed)
+        first = next(iter(observed))
+        observed[first] = dict(observed[first], version_code=2009)
+        with self.assertRaises(SigningError):
+            verify_source_manifest(observed, self.manifest)
+
+    def test_reject_manifest_mismatch_and_duplicate(self):
+        for manifest in (
+            dict(self.manifest, version_code=8),
+            dict(self.manifest, apks=[self.manifest["apks"][0]] * 3),
+        ):
+            with self.subTest(manifest=manifest), self.assertRaises(SigningError):
+                verify_source_manifest(self.observed, manifest)
+
+
+if __name__ == "__main__":
+    unittest.main()
