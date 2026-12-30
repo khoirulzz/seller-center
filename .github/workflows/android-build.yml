@@ -79,6 +79,8 @@ jobs:
         run: python3 tool/verify_release_abi.py build/release-apks/*-release.apk
       - name: Verify APK package, public version and build code
         run: python3 tool/release_version.py --verify-apks build/release-apks/*-release.apk --manifest build/release-apks/RELEASE_VERSION.json
+      - name: Test independent apksig verification against a disposable fixture
+        run: python3 tool/check_apk_verifier_integration.py build/release-apks/app-arm64-v8a-release.apk
       - name: Upload unsigned release APKs
         uses: actions/upload-artifact@v4
         with:

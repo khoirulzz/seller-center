@@ -6,6 +6,8 @@ from sign_release_apks import (
     EXPECTED_CERT_SHA256,
     SigningError,
     parse_signer_sha256,
+    parse_java_verifier_digest,
+    verify_signer_identity,
     verify_fingerprint,
     verify_source_manifest,
 )
@@ -50,6 +52,26 @@ class SignerCertificateTest(unittest.TestCase):
         self.assertEqual(verify_fingerprint(EXPECTED_CERT_SHA256), EXPECTED_CERT_SHA256)
         with self.assertRaises(SigningError):
             verify_fingerprint(OTHER)
+
+
+    def test_java_fingerprint_required_even_if_cli_text_absent(self):
+        self.assertEqual(verify_signer_identity(EXPECTED_CERT_SHA256, "Verifies", "", EXPECTED_CERT_SHA256), EXPECTED_CERT_SHA256)
+        with self.assertRaises(SigningError):
+            verify_signer_identity(OTHER, "Verifies", "", EXPECTED_CERT_SHA256)
+
+    def test_cli_certificate_must_match_independent_result_when_present(self):
+        correct = f"Signer #1 certificate SHA-256 digest: {EXPECTED_CERT_SHA256}"
+        self.assertEqual(verify_signer_identity(EXPECTED_CERT_SHA256, correct, "", EXPECTED_CERT_SHA256), EXPECTED_CERT_SHA256)
+        for output in (f"Signer #1 certificate SHA-256 digest: {OTHER}", "Signer #1 certificate SHA-256 digest: malformed"):
+            with self.subTest(output=output), self.assertRaises(SigningError):
+                verify_signer_identity(EXPECTED_CERT_SHA256, output, "", EXPECTED_CERT_SHA256)
+
+    def test_java_output_is_single_strict_fingerprint(self):
+        output = f"APK_SIGNER_SHA256={EXPECTED_CERT_SHA256}\n"
+        self.assertEqual(parse_java_verifier_digest(output), EXPECTED_CERT_SHA256)
+        for malformed in ("", "APK_SIGNER_SHA256=abc", output + output):
+            with self.subTest(malformed=malformed), self.assertRaises(SigningError):
+                parse_java_verifier_digest(malformed)
 
 
 class ReleaseMetadataTest(unittest.TestCase):
