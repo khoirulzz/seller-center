@@ -8,6 +8,7 @@ import '../../../core/widgets/ns_product_image.dart';
 import '../../../core/widgets/ns_form_exit_guard.dart';
 import '../../../core/widgets/ns_widgets.dart';
 import '../../../core/errors/ns_error_mapper.dart';
+import '../../../core/errors/api_exception.dart';
 import '../../../core/theme/ns_colors.dart';
 import 'product_variant_dialog.dart';
 import 'variant_group_dialog.dart';
@@ -45,10 +46,23 @@ class _ProductsAndInventoryScreenState
   String query = '', status = 'all', filterCategory = '';
   int page = 1, ledgerPage = 1;
   final stockPages = <String,int>{};
+  final search = TextEditingController();
   Timer? searchDebounce;
-  bool lowStock = false;
+  bool lowStock = false, catalogActionPending = false;
   Future<ProductPage>? products;
   Future<InventoryPage>? ledger;
+  void applySearch(String value) {
+    searchDebounce?.cancel();
+    if (!mounted) return;
+    setState(() {
+      query = value.trim();
+      page = 1;
+      ledgerPage = 1;
+      stockPages.clear();
+      load();
+    });
+  }
+
   void load() {
     if (store != widget.appState.activeStore?.id) { page = 1; ledgerPage = 1; filterCategory = ''; stockPages.clear(); }
     store = widget.appState.activeStore?.id;
@@ -89,6 +103,7 @@ class _ProductsAndInventoryScreenState
   @override
   void dispose() {
     searchDebounce?.cancel();
+    search.dispose();
     widget.appState.removeListener(changed);
     super.dispose();
   }
@@ -101,75 +116,97 @@ class _ProductsAndInventoryScreenState
         : rows.where((v) => v.sku.toLowerCase().contains(q) || v.optionLabel.toLowerCase().contains(q)).toList();
   }
 
+  bool sameCatalogContext(String? confirmedStore, String? confirmedUser) =>
+      mounted &&
+      confirmedStore != null &&
+      confirmedUser != null &&
+      widget.appState.activeStore?.id == confirmedStore &&
+      widget.appState.user?.id == confirmedUser;
+
+  bool canChangeCatalog(String? confirmedStore, String? confirmedUser) =>
+      sameCatalogContext(confirmedStore, confirmedUser) &&
+      widget.appState.activeRole.canManageCatalog &&
+      !widget.appState.isOffline;
+
   Future<void> archive(Product product) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Arsipkan produk?'),
-        content: Text(
-          '${product.name} tidak akan tampil di toko. Pesanan yang sudah dibuat tetap tersimpan.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Kembali'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Arsipkan'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    final id = store;
-    if (id == null) return;
+    final id = store, user = widget.appState.user?.id;
+    if (catalogActionPending || !canChangeCatalog(id, user)) return;
+    setState(() => catalogActionPending = true);
     try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Arsipkan produk?'),
+          content: Text(
+            '${product.name} tidak akan tampil di toko. Pesanan yang sudah dibuat tetap tersimpan.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Kembali'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Arsipkan'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !canChangeCatalog(id, user)) return;
       await widget.appState.repository.archiveProduct(
-        storeId: id,
+        storeId: id!,
         productId: product.id,
         role: widget.appState.activeRole,
       );
-      widget.appState.notifyStoreDataMutated();
-      if (mounted)
+      if (sameCatalogContext(id, user)) {
+        widget.appState.notifyStoreDataMutated();
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('Produk diarsipkan.')));
+      }
     } catch (e) {
-      if (mounted)
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+      if (sameCatalogContext(id, user)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(NsErrorMapper.toUserMessage(e))),
+        );
+        setState(load);
+      }
+    } finally {
+      if (mounted) setState(() => catalogActionPending = false);
     }
   }
 
   Future<void> adjust(Product p, ProductVariant v) async {
-    final amount = await showDialog<int>(
-      context: context,
-      builder: (_) => StockAmountDialog(product: p, variant: v),
-    );
-    if (amount == null || !mounted) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Simpan perubahan stok?'),
-        content: Text(
-          'Stok ${v.sku}: ${v.stockQty} → $amount. Pastikan jumlah terbaru benar.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Kembali'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Simpan stok'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
+    final id = store, user = widget.appState.user?.id;
+    if (catalogActionPending || !canChangeCatalog(id, user)) return;
+    setState(() => catalogActionPending = true);
     try {
+      final amount = await showDialog<int>(
+        context: context,
+        builder: (_) => StockAmountDialog(product: p, variant: v),
+      );
+      if (amount == null || !canChangeCatalog(id, user)) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Simpan perubahan stok?'),
+          content: Text(
+            'Stok ${v.sku}: ${v.stockQty} → $amount. Pastikan jumlah terbaru benar.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Kembali'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Simpan stok'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !canChangeCatalog(id, user)) return;
       await widget.appState.repository.adjustVariantStock(
-        storeId: store!,
+        storeId: id!,
         productId: p.id,
         variantSku: v.sku,
         expectedOldStockQty: v.stockQty,
@@ -177,13 +214,21 @@ class _ProductsAndInventoryScreenState
         reason: 'Penyesuaian stok manual',
         role: widget.appState.activeRole,
       );
-      widget.appState.notifyStoreDataMutated();
-    } catch (e) {
-      if (mounted)
+      if (sameCatalogContext(id, user)) {
+        widget.appState.notifyStoreDataMutated();
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$e. Muat ulang untuk melihat stok terbaru.')),
+          const SnackBar(content: Text('Stok diperbarui.')),
         );
-      setState(load);
+      }
+    } catch (e) {
+      if (sameCatalogContext(id, user)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(NsErrorMapper.toUserMessage(e))),
+        );
+        setState(load);
+      }
+    } finally {
+      if (mounted) setState(() => catalogActionPending = false);
     }
   }
 
@@ -191,9 +236,10 @@ class _ProductsAndInventoryScreenState
   Widget build(BuildContext context) => RefreshIndicator(
         onRefresh: () async {
           setState(load);
-          try {
-            await products;
-          } catch (_) {}
+          await Future.wait([
+            if (products != null) products!.then<void>((_) {}).catchError((_) {}),
+            if (ledger != null) ledger!.then<void>((_) {}).catchError((_) {}),
+          ]);
         },
         child: ListView(
           key: const PageStorageKey('products'),
@@ -234,16 +280,32 @@ class _ProductsAndInventoryScreenState
             ),
             const SizedBox(height: 14),
             TextField(
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.search),
+              controller: search,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.search),
                 hintText: 'Cari produk atau SKU',
+                suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: search,
+                  builder: (_, value, __) => value.text.isEmpty
+                      ? const SizedBox.shrink()
+                      : IconButton(
+                          tooltip: 'Hapus pencarian produk',
+                          icon: const Icon(Icons.close),
+                          onPressed: () {
+                            search.clear();
+                            applySearch('');
+                          },
+                        ),
+                ),
               ),
               onChanged: (v) {
                 searchDebounce?.cancel();
                 searchDebounce = Timer(const Duration(milliseconds: 300), () {
-                  if (mounted) setState(() { query = v.trim(); page = 1; ledgerPage = 1; stockPages.clear(); load(); });
+                  applySearch(v);
                 });
               },
+              onSubmitted: applySearch,
             ),
             const SizedBox(height: 12),
             if (tab == 'catalog') ...[
@@ -283,9 +345,10 @@ class _ProductsAndInventoryScreenState
                 if (snap.hasError)
                   return ListTile(
                     title: const Text('Produk belum dapat dimuat.'),
-                    subtitle: Text('${snap.error}'),
+                    subtitle: Text(NsErrorMapper.toUserMessage(snap.error!)),
                     trailing: IconButton(
                       icon: const Icon(Icons.refresh),
+                      tooltip: 'Coba muat produk lagi',
                       onPressed: () => setState(load),
                     ),
                   );
@@ -293,6 +356,7 @@ class _ProductsAndInventoryScreenState
                 final items = result.products;
                 final categories = <String>{...result.categories, if (filterCategory.isNotEmpty) filterCategory}.toList();
                 final filter = DropdownButtonFormField<String>(
+                  key: ValueKey(filterCategory),
                   initialValue: filterCategory,
                   decoration: const InputDecoration(labelText: 'Kategori'),
                   isExpanded: true,
@@ -356,7 +420,9 @@ class _ProductsAndInventoryScreenState
                                 child: Text('Lihat / edit'),
                               ),
                               if (widget.appState.activeRole.canManageCatalog &&
-                                  p.status != 'archived')
+                                  p.status != 'archived' &&
+                                  !catalogActionPending &&
+                                  !widget.appState.isOffline)
                                 const PopupMenuItem(
                                   value: 'archive',
                                   child: Text('Arsipkan'),
@@ -383,7 +449,9 @@ class _ProductsAndInventoryScreenState
                             ),
                             trailing: TextButton(
                               onPressed:
-                                  widget.appState.activeRole.canManageCatalog
+                                  widget.appState.activeRole.canManageCatalog &&
+                                      !catalogActionPending &&
+                                      !widget.appState.isOffline
                                       ? () => adjust(p, v)
                                       : null,
                               child: Text('${v.availableStock} tersedia'),
@@ -431,9 +499,18 @@ class _ProductsAndInventoryScreenState
                         child: Center(child: CircularProgressIndicator()),
                       );
                     if (snap.hasError)
-                      return const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 16),
-                        child: Text('Riwayat belum dapat dimuat. Tarik ke bawah untuk mencoba lagi.'),
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Riwayat belum dapat dimuat.'),
+                        subtitle: Text(NsErrorMapper.toUserMessage(snap.error!)),
+                        trailing: IconButton(
+                          tooltip: 'Coba muat riwayat lagi',
+                          icon: const Icon(Icons.refresh),
+                          onPressed: () => setState(() {
+                            final id = store;
+                            if (id != null) ledger = widget.appState.repository.fetchInventoryPage(id, page: ledgerPage, query: query);
+                          }),
+                        ),
                       );
                     final result = snap.data ?? const InventoryPage(movements: []);
                     final movements = result.movements;
@@ -527,13 +604,14 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
   String? categoryIcon;
   int variantPage = 0;
   final previews = <String, Uint8List>{};
-  String? primaryImage, error;
+  String? primaryImage, error, initializationError;
   Uint8List? pendingPreview;
   List<XFile> retryFiles = [];
   bool retryPrimary = false;
   String? retryReplaceUrl;
   bool editingPhoto = false;
   String status = 'draft';
+  bool writeResultUnknown = false, confirmingRetry = false;
   bool initializing = true,
       saving = false,
       dirty = false,
@@ -543,6 +621,10 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
   int uploadDone = 0, uploadTotal = 0, editRevision = 0;
   String get resourceId => widget.productId ?? 'new';
   bool get busy => initializing || saving || uploading || editingPhoto;
+  bool get currentEditor =>
+      mounted &&
+      widget.appState.activeStore?.id == storeId &&
+      widget.appState.user?.id == userId;
   @override
   void initState() {
     super.initState();
@@ -562,6 +644,12 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
   }
 
   Future<void> init() async {
+    if (!mounted) return;
+    setState(() {
+      initializing = true;
+      initializationError = null;
+      error = null;
+    });
     try {
       if (widget.productId != null) {
         final p = await widget.appState.repository.fetchProductById(storeId,widget.productId!,query:widget.productSearchHint);
@@ -614,6 +702,7 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
         if (!mounted) return;
         if (restore == true) {
           final d = draft.data;
+          writeResultUnknown = d['write_result_unknown'] == true;
           name.text = (d['name'] ?? '').toString();
           slug.text = (d['slug'] ?? '').toString();
           description.text = (d['description'] ?? '').toString();
@@ -652,14 +741,14 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
       }
       widget.appState.setHasUnsavedFormDraft(dirty);
     } catch (e) {
-      error = NsErrorMapper.toUserMessage(e);
+      if (mounted) initializationError = NsErrorMapper.toUserMessage(e);
     } finally {
       if (mounted) setState(() => initializing = false);
     }
   }
 
   void changed() {
-    if (initializing || !mounted) return;
+    if (initializing || initializationError != null || !mounted) return;
     setState(() {
       dirty = true;
       editRevision++;
@@ -675,7 +764,7 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
 
   Future<void> saveDraft() async {
     autosave?.cancel();
-    if (!dirty) return;
+    if (!dirty || initializationError != null) return;
     final savedRevision = editRevision;
     final payload = <String, dynamic>{
       'name': name.text,
@@ -687,6 +776,7 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
       'primary': primaryImage,
       'gallery': gallery.map((g) => g.toJson()).toList(),
       'variant_schema': 2,
+      'write_result_unknown': writeResultUnknown,
       'variant_base': original == null ? null : variantStructureRevision(original!),
       'variant_groups': variantGroups?.map((g) => g.toJson()).toList(),
       'category_icon': categoryIcon,
@@ -749,8 +839,10 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Simpan perubahan dulu?'),
-        content: const Text(
-          'Simpan draft untuk melanjutkan nanti. Produk belum akan tampil di toko.',
+        content: Text(
+          writeResultUnknown
+              ? 'Simpan salinan perubahan di perangkat dan periksa katalog untuk memastikan hasil penyimpanan.'
+              : 'Simpan draft untuk melanjutkan nanti. Perubahan belum disimpan ke toko.',
         ),
         actions: [
           TextButton(
@@ -1032,7 +1124,9 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
   }
 
   Future<void> save() async {
-    if (busy || !widget.appState.activeRole.canManageCatalog) return;
+    if (busy || confirmingRetry || initializationError != null ||
+        !widget.appState.activeRole.canManageCatalog ||
+        widget.appState.isOffline || !currentEditor) return;
     FocusManager.instance.primaryFocus?.unfocus();
     if (!form.currentState!.validate()) {
       await scroll.animateTo(
@@ -1051,6 +1145,22 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
       );
       return;
     }
+    if (writeResultUnknown) {
+      confirmingRetry = true;
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Ulangi penyimpanan?'),
+          content: const Text('Penyimpanan sebelumnya mungkin berhasil. Pastikan data terakhir di katalog sebelum mencoba lagi.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Kembali')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Ulangi simpan')),
+          ],
+        ),
+      );
+      confirmingRetry = false;
+      if (proceed != true || !currentEditor || !widget.appState.activeRole.canManageCatalog || widget.appState.isOffline) return;
+    }
     setState(() {
       saving = true;
       error = null;
@@ -1062,7 +1172,8 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
           throw const FormatException('Varian berubah di perangkat lain. Kembali dan muat ulang produk sebelum menyimpan.');
         }
       }
-      if (!mounted) return;
+      if (!currentEditor || !widget.appState.activeRole.canManageCatalog ||
+          widget.appState.isOffline) return;
       final product = Product(
         id: original?.id ?? '',
         slug: NsSlugUtils.normalize(slug.text),
@@ -1085,13 +1196,14 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
       );
       autosave?.cancel();
       dirty = false;
+      writeResultUnknown = false;
       // Server success is authoritative; a local cleanup failure must not repeat POST.
       try {
         await deleteDraft();
       } catch (_) {}
+      if (!currentEditor) return;
       widget.appState.setHasUnsavedFormDraft(false);
       widget.appState.notifyStoreDataMutated();
-      if (!mounted) return;
       setState(() => saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Produk berhasil disimpan.')),
@@ -1099,7 +1211,17 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
       await WidgetsBinding.instance.endOfFrame;
       if (mounted) await Navigator.of(context).maybePop();
     } catch (e) {
-      if (mounted) setState(() => error = NsErrorMapper.toUserMessage(e));
+      if (mounted) {
+        setState(() {
+          error = NsErrorMapper.toUserMessage(e);
+          if (e is ApiException && e.machineCode == 'WRITE_RESULT_UNKNOWN') {
+            writeResultUnknown = true;
+            draftSavedAt = null;
+            editRevision++;
+          }
+        });
+        if (writeResultUnknown && dirty) await saveDraft();
+      }
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -1133,7 +1255,7 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
             actions: [
               IconButton(
                 tooltip: 'Simpan draft di perangkat',
-                onPressed: busy
+                onPressed: busy || initializationError != null
                     ? null
                     : () async {
                         await saveDraft();
@@ -1148,7 +1270,7 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
               ),
             ],
           ),
-          bottomNavigationBar: SafeArea(
+          bottomNavigationBar: initializationError != null ? null : SafeArea(
             minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1174,13 +1296,22 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
                     icon: const Icon(Icons.upgrade),
                     label: const Text('Lihat paket & upgrade'),
                   ),
+                if (widget.appState.isOffline)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 6),
+                    child: Text('Sedang offline. Simpan draft di perangkat dan lanjutkan saat terhubung.'),
+                  ),
                 if (dirty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
                     child: Text(
-                      draftSavedAt == null
-                          ? 'Perubahan belum disimpan ke toko'
-                          : 'Draft aman di perangkat • belum disimpan ke toko',
+                      writeResultUnknown
+                          ? (draftSavedAt == null
+                              ? 'Hasil penyimpanan belum terkonfirmasi'
+                              : 'Draft aman di perangkat • periksa hasil simpan di katalog')
+                          : (draftSavedAt == null
+                              ? 'Perubahan belum disimpan ke toko'
+                              : 'Draft aman di perangkat • belum disimpan ke toko'),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
@@ -1188,6 +1319,7 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
                   width: double.infinity,
                   child: FilledButton.icon(
                     onPressed: busy ||
+                            widget.appState.isOffline ||
                             !widget.appState.activeRole.canManageCatalog ||
                             (widget.productId != null && original == null)
                         ? null
@@ -1210,6 +1342,22 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
           ),
           body: initializing
               ? const Center(child: CircularProgressIndicator())
+              : initializationError != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Produk belum dapat dibuka.', style: Theme.of(context).textTheme.titleMedium),
+                        const SizedBox(height: 8),
+                        Text(initializationError!, textAlign: TextAlign.center),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(onPressed: init, icon: const Icon(Icons.refresh), label: const Text('Coba lagi')),
+                      ],
+                    ),
+                  ),
+                )
               : AbsorbPointer(
                   absorbing: saving,
                   child: Form(
