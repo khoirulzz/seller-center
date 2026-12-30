@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 from release_version import PACKAGE_ID
 
@@ -32,6 +33,10 @@ class SigningError(Exception):
     """A safe diagnostic that never prints keystore inputs or command arguments."""
 
 
+class MissingSignerDigest(SigningError):
+    """CLI verified the APK but did not report a recognized digest label."""
+
+
 def parse_signer_sha256(stdout, stderr=""):
     """Identify the single expected certificate, including range-specific signers."""
     digests = set()
@@ -44,7 +49,7 @@ def parse_signer_sha256(stdout, stderr=""):
             raise SigningError("Malformed APK signer certificate SHA-256 digest.")
         digests.add(match.group(1).replace(":", "").lower())
     if not digests:
-        raise SigningError("APK signature verified, but no APK signer certificate SHA-256 digest was reported.")
+        raise MissingSignerDigest("APK signature verified, but no APK signer certificate SHA-256 digest was reported.")
     if len(digests) != 1:
         raise SigningError("APK contains distinct signer certificates; expected one permanent identity.")
     return next(iter(digests))
@@ -65,6 +70,54 @@ def run_checked(args, label, *, text=True):
     if result.returncode:
         raise SigningError(f"{label} failed (exit {result.returncode}).") from None
     return result
+
+
+def find_build_tools():
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    if not sdk:
+        raise SigningError("Android SDK path is unavailable.")
+    candidates = list(Path(sdk).glob("build-tools/*/apksigner"))
+    if not candidates:
+        raise SigningError("apksigner is unavailable.")
+    return max(candidates, key=lambda p: tuple(int(n) for n in re.findall(r"\d+", p.parent.name))).parent
+
+
+def compile_apk_verifier(tools, directory):
+    """Compile against the selected SDK's official bundled apksig library."""
+    jar = tools / "lib" / "apksigner.jar"
+    if not jar.is_file():
+        raise SigningError("Selected Android SDK is missing lib/apksigner.jar.")
+    source = Path(__file__).with_name("VerifyApkCertificate.java")
+    run_checked(["javac", "-cp", str(jar), "-d", str(directory), str(source)],
+                "Compile independent apksig verifier")
+    return os.pathsep.join([str(directory), str(jar)])
+
+
+def parse_java_verifier_digest(output):
+    matches = re.findall(r"^APK_SIGNER_SHA256=([0-9a-f]{64})\s*$", output, re.M)
+    if len(matches) != 1:
+        raise SigningError("Independent apksig verifier did not return exactly one signer fingerprint.")
+    return matches[0]
+
+
+def verify_apk_with_java(classpath, apk):
+    result = run_checked(
+        ["java", "-cp", classpath, "VerifyApkCertificate", str(apk)],
+        "Independent apksig signature and certificate verification",
+    )
+    return parse_java_verifier_digest(result.stdout)
+
+
+def verify_signer_identity(java_digest, cli_stdout, cli_stderr, expected):
+    """Java API is authoritative; CLI text is a strict additional check when present."""
+    digest = verify_fingerprint(java_digest, expected)
+    try:
+        cli_digest = parse_signer_sha256(cli_stdout, cli_stderr)
+    except MissingSignerDigest:
+        print("CLI certificate label unavailable; independent apksig certificate verification passed.")
+    else:
+        verify_fingerprint(cli_digest, digest)
+    return digest
 
 
 def apk_badging(tools, apk):
@@ -115,14 +168,7 @@ def sha256_file(path):
 
 
 def main():
-    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
-    if not sdk:
-        raise SigningError("Android SDK path is unavailable.")
-    candidates = list(Path(sdk).glob("build-tools/*/apksigner"))
-    if not candidates:
-        raise SigningError("apksigner is unavailable.")
-    tools = max(candidates, key=lambda p: tuple(int(n) for n in re.findall(r"\d+", p.parent.name))).parent
-
+    tools = find_build_tools()
     print(f"Android SDK build-tools: {tools.name}")
 
     unsigned = Path("unsigned")
@@ -142,7 +188,9 @@ def main():
 
     key = Path(os.environ["RUNNER_TEMP"]) / "nalaro-release.jks"
     created = False
+    verifier_dir = tempfile.TemporaryDirectory(prefix="apk-verifier-", dir=os.environ["RUNNER_TEMP"])
     try:
+        classpath = compile_apk_verifier(tools, Path(verifier_dir.name))
         descriptor = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         created = True
         with os.fdopen(descriptor, "wb") as stream:
@@ -175,7 +223,8 @@ def main():
                 [str(tools / "apksigner"), "verify", "--verbose", "--print-certs", str(target)],
                 "Verify APK cryptographic signature",
             )
-            digest = verify_fingerprint(parse_signer_sha256(verified.stdout, verified.stderr), key_digest)
+            java_digest = verify_apk_with_java(classpath, target)
+            digest = verify_signer_identity(java_digest, verified.stdout, verified.stderr, key_digest)
             if apk_badging(tools, target) != observed[apk.name]:
                 raise SigningError("Signed APK identity or version differs from its verified unsigned source.")
             metadata["apks"].append({
@@ -200,6 +249,7 @@ def main():
     finally:
         if created:
             key.unlink(missing_ok=True)
+        verifier_dir.cleanup()
 
 
 if __name__ == "__main__":
