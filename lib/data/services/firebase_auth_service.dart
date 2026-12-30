@@ -164,16 +164,25 @@ class FirebaseAuthService {
       );
     }
 
-    final idToken = (body['idToken'] ?? '').toString();
-    await sendEmailVerification(idToken);
+    final uid = body['localId'], idToken = body['idToken'], refreshToken = body['refreshToken'];
+    if (uid is! String || uid.isEmpty ||
+        idToken is! String || idToken.isEmpty ||
+        refreshToken is! String || refreshToken.isEmpty) {
+      throw const ApiException(
+        message: 'Status pendaftaran belum dapat dipastikan. Coba masuk menggunakan email dan kata sandi yang baru dibuat.',
+        statusCode: 502,
+      );
+    }
+    // Only create the account here. The repository persists the session before
+    // sending a verification link, which can fail independently.
     final expiresInSec =
         int.tryParse((body['expiresIn'] ?? '3600').toString()) ?? 3600;
 
     return FirebaseSession(
-      uid: (body['localId'] ?? '').toString(),
+      uid: uid,
       email: (body['email'] ?? email.trim()).toString(),
       idToken: idToken,
-      refreshToken: (body['refreshToken'] ?? '').toString(),
+      refreshToken: refreshToken,
       emailVerified: false,
       expiresAt: DateTime.now().add(Duration(seconds: expiresInSec)),
     );
@@ -183,8 +192,12 @@ class FirebaseAuthService {
     final response = await _http.post(
       _identityUri('accounts:sendOobCode'),
       headers: {'content-type': 'application/json'},
-      body: jsonEncode({'requestType': 'VERIFY_EMAIL', 'idToken': idToken}),
-    );
+      body: jsonEncode({
+        'requestType': 'VERIFY_EMAIL',
+        'idToken': idToken,
+        'continueUrl': Uri.https(AppConfig.rootDomain, '/verify').toString(),
+      }),
+    ).timeout(const Duration(seconds: 20));
     if (response.statusCode != 200) {
       final body = _decodeJson(response);
       final code = _extractFirebaseErrorCode(body);
@@ -203,8 +216,9 @@ class FirebaseAuthService {
       body: jsonEncode({
         'requestType': 'PASSWORD_RESET',
         'email': email.trim(),
+        'continueUrl': Uri.https(AppConfig.rootDomain, '/login').toString(),
       }),
-    );
+    ).timeout(const Duration(seconds: 20));
     if (response.statusCode != 200) {
       final body = _decodeJson(response);
       final code = _extractFirebaseErrorCode(body);
