@@ -47,9 +47,10 @@ baseline itu dipasang pada perangkat. Workflow **Android CI** menghasilkan APK r
    GitHub CLI, jalankan `base64 -w0 nalaro-seller-release.jks | gh secret set
    ANDROID_KEYSTORE_BASE64 --repo khoirulzz/seller-center`.
 5. Buka Actions → **Android OTA** → Run workflow → branch **main**, operation
-   **release**. Workflow membuat baseline versi `1.2.0+4` dan artifact
+   **release**. Untuk rilis saat ini, baseline akan bernama `26.0.1.1+9` dan artifact
    **nalaro-seller-center-ota-release-apk**. Unduh dan pasang APK tersebut sekali.
-   Nomor versi mengikuti `pubspec.yaml`, jadi baca nomor di commit yang dirilis.
+   Nomor versi publik mengikuti `AppConfig.appVersion`, sedangkan build number
+   mengikuti `pubspec.yaml`. Workflow memverifikasi keduanya pada APK yang dibangun.
 
 Workflow berhenti sebelum build jika app ID, API key, atau konfigurasi signing
 belum tersedia. Ia tidak diam-diam mengganti build OTA dengan APK Flutter biasa.
@@ -72,7 +73,7 @@ sudah tersimpan di server tidak bergantung pada instalasi APK.
 1. Ubah kode Dart dan jalankan pemeriksaan biasa lewat PR. Merge perubahan yang
    lulus pemeriksaan ke `main`.
 2. Jalankan **Android OTA**, operation **patch**, `release_version` diisi **versi
-   baseline yang benar-benar terpasang**, misalnya `1.2.0+4`. Awali dengan
+   baseline yang benar-benar terpasang**, misalnya `26.0.1.1+9`. Awali dengan
    **dry_run = true**. Workflow tidak memakai target ambigu `latest`.
 3. Setelah validasi berhasil, ulangi dengan **dry_run = false** untuk menerbitkan
    patch ke track `stable`. Ini adalah tindakan publikasi; merge saja tidak
@@ -81,8 +82,9 @@ sudah tersimpan di server tidak bergantung pada instalasi APK.
    Setelah tertulis siap, simpan pekerjaan, tutup aplikasi sepenuhnya, dan buka
    kembali. Periksa nomor pembaruan yang aktif dan uji alur yang berubah.
 
-Pertahankan versi baseline di `pubspec.yaml` untuk patch pada baseline tersebut.
-Ubah nomor versi/build ketika membuat APK baseline berikutnya. Jangan mematikan
+Pertahankan nomor versi publik dan build number baseline saat menerbitkan patch.
+Nomor patch Shorebird terpisah dari versi APK. Ubah `AppConfig.appVersion` dan
+build number pubspec hanya ketika membuat APK baseline baru; lihat skema versi di README. Jangan mematikan
 validasi native/asset memakai `--allow-native-diffs` atau `--allow-asset-diffs`.
 
 Jika perlu rollback, gunakan console Shorebird untuk menonaktifkan patch pada
@@ -116,7 +118,8 @@ konfigurasi deploy berasal dari repository variable. `auto_update: false`
 memastikan controller aplikasi menjadi satu pengendali unduhan.
 
 Build OTA harus memakai `shorebird release android --flutter-version=3.47.7
---artifact=apk` dengan signing rilis yang benar. `flutter build apk` biasa tidak
+--artifact=apk --build-name 26.0.1.1 --build-number 9` (sesuaikan dengan
+`python3 tool/release_version.py` untuk commit yang dirilis) dengan signing rilis yang benar. `flutter build apk` biasa tidak
 menanam engine OTA. Jangan commit perubahan aset `shorebird.yaml` hasil persiapan
 lokal karena workflow menyiapkannya kembali dengan app ID yang sama.
 

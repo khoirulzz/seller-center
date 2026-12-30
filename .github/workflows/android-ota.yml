@@ -10,7 +10,7 @@ on:
         type: choice
         options: [release, patch]
       release_version:
-        description: Exact installed release to patch (e.g. 1.1.0+3); required for patch
+        description: Exact installed release to patch (e.g. 26.0.1.1+9); required for patch
         required: false
         type: string
       dry_run:
@@ -44,14 +44,16 @@ jobs:
       DRY_RUN: ${{ inputs.dry_run }}
     steps:
       - uses: actions/checkout@v4
+      - name: Validate public release version and Android build code
+        run: python3 tool/release_version.py --github-env >> "$GITHUB_ENV"
       - name: Validate OTA account, target, and signing configuration
         run: |
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/seller-release.jks" >> "$GITHUB_ENV"
           python3 tool/prepare_ota.py
           python3 tool/configure_android_signing.py --check-only
           if [ "$OPERATION" = patch ]; then
-            if ! [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]; then
-              echo '::error::Enter the exact installed release version (for example 1.1.0+3).'
+            if ! [[ "$RELEASE_VERSION" =~ ^[0-9]+(\.[0-9]+){2,3}\+[0-9]+$ ]]; then
+              echo '::error::Enter the exact installed release version (for example 26.0.1.1+9).'
               exit 1
             fi
           fi
@@ -88,7 +90,7 @@ jobs:
           cache: true
       - name: Build and register OTA-enabled APK
         if: inputs.operation == 'release'
-        run: shorebird release android --flutter-version=3.47.7 --artifact=apk --no-confirm
+        run: shorebird release android --flutter-version=3.47.7 --artifact=apk --build-name "$ANDROID_RELEASE_NAME" --build-number "$ANDROID_RELEASE_CODE" --no-confirm
       - name: Validate or publish a patch to the exact installed release
         if: inputs.operation == 'patch'
         run: |
@@ -98,6 +100,9 @@ jobs:
       - name: Verify Pigeon native ABI in OTA release APK
         if: inputs.operation == 'release'
         run: python3 tool/verify_release_abi.py build/app/outputs/flutter-apk/app-release.apk
+      - name: Verify OTA APK package, public version and build code
+        if: inputs.operation == 'release'
+        run: python3 tool/release_version.py --verify-apks build/app/outputs/flutter-apk/app-release.apk
       - name: Upload OTA-enabled release APK
         if: inputs.operation == 'release'
         uses: actions/upload-artifact@v4
