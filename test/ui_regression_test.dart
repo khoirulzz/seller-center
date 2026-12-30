@@ -565,8 +565,19 @@ void main() {
       await tester.pumpAndSettle();
       router.push('/toko/settings');
       await tester.pumpAndSettle();
-      final scrollable = find.descendant(of:find.byType(ListView).last,matching:find.byType(Scrollable)).first;
-      await tester.scrollUntilVisible(find.text('Rona'),240,scrollable:scrollable);
+      final settingsList = find.byKey(const Key('store-settings-scroll'));
+      expect(settingsList,findsOneWidget);
+      Future<void> reveal(Finder target) async {
+        for (var step=0;step<20 && target.evaluate().isEmpty;step++) {
+          final origin = tester.getTopRight(settingsList) + const Offset(-20,180);
+          await tester.dragFrom(origin,const Offset(0,-310));
+          await tester.pumpAndSettle();
+        }
+        expect(target,findsOneWidget);
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+      }
+      await reveal(find.text('Rona'));
       await tester.tap(find.text('Rona'));
       await tester.pumpAndSettle();
       expect(tester.widget<ChoiceChip>(find.ancestor(of:find.text('Rona'),matching:find.byType(ChoiceChip))).selected,true);
@@ -582,7 +593,7 @@ void main() {
         });
       }
       await capture('store-theme');
-      await tester.scrollUntilVisible(find.text('Promo QA'),240,scrollable:scrollable);
+      await reveal(find.text('Promo QA'));
       await tester.ensureVisible(find.byTooltip('Kelola banner'));
       await tester.tap(find.byTooltip('Kelola banner'));
       await tester.pumpAndSettle();

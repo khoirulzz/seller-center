@@ -769,6 +769,7 @@ class _StoreSettingsScreenState extends State<StoreSettingsScreen> {
                 key: form,
                 autovalidateMode: AutovalidateMode.onUserInteraction,
                 child: ListView(
+                  key: const Key('store-settings-scroll'),
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   padding:

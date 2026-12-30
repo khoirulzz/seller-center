@@ -631,7 +631,7 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
               .toList();
           if (d['variant_schema'] == 2 && (original == null || d['variant_base'] == variantStructureRevision(original!))) {
             variantGroups = (d['variant_groups'] as List?)?.whereType<Map<String,dynamic>>().map(VariantGroup.fromJson).toList();
-            variants = restored;
+            variants = original == null ? restored : rebaseDraftVariantInventory(restored, original!.variants);
             categoryIcon = d['category_icon']?.toString();
           } else if (original?.variantGroups != null || (original != null && d['variant_schema'] == 2)) {
             error = 'Varian di server berubah sejak draft dibuat. Varian terbaru dipertahankan; periksa sebelum menyimpan.';
@@ -1307,7 +1307,7 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
                                 const DropdownMenuItem(value: '', child: Text('Tanpa ikon')),
                                 for (final key in const <String>['dompet', 'jam-tangan', 'kacamata', 'sandal', 'sepatu', 'tas', 'topi', 'celana-batik', 'dress-batik', 'kain-batik', 'kebaya', 'kemeja-batik', 'sarung-batik', 'baju-koko', 'gamis', 'hijab', 'mukena', 'peci', 'sajadah', 'sarung', 'celana', 'dress', 'hoodie', 'jaket', 'kaos', 'kemeja', 'rok', 'lipstik', 'parfum', 'sabun', 'skincare', 'ayam-goreng', 'bakso', 'kue', 'mie', 'nasi', 'roti', 'sate', 'air-mineral', 'es-teh', 'jus', 'kopi', 'susu', 'teh', 'hadiah', 'kerajinan', 'panci', 'semua', 'tanaman', 'beras', 'buah', 'bumbu', 'minyak-goreng', 'sayur', 'telur', 'biskuit', 'cokelat', 'donat', 'es-krim', 'keripik', 'permen']) DropdownMenuItem(value: key, child: Text(key.replaceAll('-', ' '))),
                               ],
-                              onChanged: busy ? null : (value) { setState(() => categoryIcon = value == 'keep' ? null : value); changed(); },
+                              onChanged: busy || !widget.appState.activeRole.canManageCatalog ? null : (value) { setState(() => categoryIcon = value == 'keep' ? null : value); changed(); },
                             ),
                             const SizedBox(height: 18),
                             TextFormField(
@@ -1521,12 +1521,12 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
                           'Atur kelompok, pilihan, SKU, harga, stok, dan foto. Tanpa kelompok berarti satu SKU.',
                           [
                             OutlinedButton.icon(
-                              onPressed: busy ? null : () => changeGroups(),
+                              onPressed: busy || !widget.appState.activeRole.canManageCatalog ? null : () => changeGroups(),
                               icon: const Icon(Icons.tune),
                               label: Text(variantGroups == null ? 'Ubah ke kelompok varian' : 'Atur ${variantGroups!.length} kelompok'),
                             ),
                             if (variantGroups != null && variantGroups!.isNotEmpty)
-                              OutlinedButton.icon(onPressed: busy ? null : () => changeGroups(regenerate: true), icon: const Icon(Icons.refresh), label: const Text('Pulihkan kombinasi yang dikecualikan')),
+                              OutlinedButton.icon(onPressed: busy || !widget.appState.activeRole.canManageCatalog ? null : () => changeGroups(regenerate: true), icon: const Icon(Icons.refresh), label: const Text('Pulihkan kombinasi yang dikecualikan')),
                             Text('${variants.length} kombinasi'),
                             for (var i = variantPage * 20; i < variants.length && i < (variantPage + 1) * 20; i++)
                               Card(
@@ -1539,7 +1539,7 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
                                   isThreeLine: true,
                                   onTap: () => editVariant(i),
                                   trailing: PopupMenuButton<String>(
-                                    enabled: !busy,
+                                    enabled: !busy && widget.appState.activeRole.canManageCatalog,
                                     tooltip:
                                         'Opsi varian ${variants[i].optionLabel}',
                                     onSelected: (action) async {
@@ -1581,7 +1581,7 @@ class _ProductEditorScreenState extends State<ProductEditorScreen>
                               ],
                             ),
                             if (variantGroups == null) OutlinedButton.icon(
-                              onPressed: busy || variants.length >= 500
+                              onPressed: busy || !widget.appState.activeRole.canManageCatalog || variants.length >= 500
                                   ? null
                                   : () => editVariant(),
                               icon: const Icon(Icons.add),

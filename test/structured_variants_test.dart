@@ -109,6 +109,19 @@ void main() {
     expect(id, matches(RegExp(r'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$')));
   });
 
+  test('resumed inventory draft rebases untouched rows but keeps intentional stock revision', () {
+    final old = Product.fromJson(raw).variants.single;
+    final live = old.copyWith(stockQty:8,reservedQty:5,expectedStock:8);
+    final untouched = rebaseDraftVariantInventory([old],[live]).single;
+    expect(untouched.stockQty,8);
+    expect(untouched.reservedQty,5);
+    expect(untouched.toPayloadJson().containsKey('stock_qty'),false);
+    final edited = rebaseDraftVariantInventory([old.copyWith(stockQty:12)],[live]).single;
+    expect(edited.stockQty,12);
+    expect(edited.reservedQty,5);
+    expect(edited.toPayloadJson()['expected_stock'],10);
+  });
+
   test('detail lookup uses hint and exact ID across paginated fallback', () async {
     final p = Product.fromJson(raw);
     final repository = PageRepository(p);

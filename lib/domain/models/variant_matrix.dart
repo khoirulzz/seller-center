@@ -108,3 +108,20 @@ String variantStructureRevision(Product product) => jsonEncode({
       .map((v) => {'id':v.id,'sku':v.sku,'ids':v.optionIds,'label':v.optionLabel,
           'status':v.status,'price':v.priceOverrideIdr,'image':v.imageUrl}).toList(),
 });
+
+/// A resumed draft may predate orders. Rebase untouched stock quantities and
+/// current reservations while retaining old expected_stock for intentional
+/// stock changes so the server will refuse a stale edit.
+List<ProductVariant> rebaseDraftVariantInventory(List<ProductVariant> draft, List<ProductVariant> current) {
+  final byId = {for (final variant in current) if (variant.id != null) variant.id: variant};
+  return draft.map((variant) {
+    final live = byId[variant.id];
+    if (live == null) return variant;
+    final unchanged = variant.expectedStock == variant.stockQty;
+    return variant.copyWith(
+      stockQty: unchanged ? live.stockQty : variant.stockQty,
+      reservedQty: live.reservedQty,
+      expectedStock: unchanged ? live.stockQty : variant.expectedStock,
+    );
+  }).toList();
+}
