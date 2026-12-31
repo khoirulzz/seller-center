@@ -35,8 +35,11 @@ abstract final class NsErrorMapper {
 
   static String toUserMessage(Object error, {int? statusCode}) {
     if (error is ApiException) {
+      if (error.machineCode == 'WRITE_RESULT_UNKNOWN') {
+        return error.message;
+      }
       if (error.isOffline) {
-        return 'Tidak ada koneksi. Perubahan belum disimpan.';
+        return 'Koneksi bermasalah. Periksa jaringan lalu coba lagi.';
       }
       if (error.machineCode != null &&
           _firebaseMessages.containsKey(error.machineCode)) {

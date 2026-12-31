@@ -171,6 +171,15 @@ class SellerRepository {
     _currentUser = user;
     await _persistSession(session, epoch);
     _checkSession(epoch);
+    // Account creation already succeeded. Do not lose the session or tell the
+    // seller to register again when Firebase's separate mail request fails.
+    // The verification screen always allows a resend.
+    try {
+      await _auth.sendEmailVerification(session.idToken);
+    } catch (_) {
+      // A timeout may also mean Firebase already accepted the email request.
+    }
+    _checkSession(epoch);
     return user;
   }
 

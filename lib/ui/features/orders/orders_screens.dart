@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/config/formatters.dart';
 import '../../../core/config/status_dictionary.dart';
 import '../../../core/errors/api_exception.dart';
+import '../../../core/errors/ns_error_mapper.dart';
 import '../../../domain/models/seller_models.dart';
 import '../../state/seller_app_state.dart';
 
@@ -56,6 +57,8 @@ class _OrdersListScreenState extends State<OrdersListScreen> {
   }
 
   Future<void> reset() async {
+    debounce?.cancel();
+    query = search.text.trim();
     generation++;
     storeId = widget.appState.activeStore?.id;
     revision = widget.appState.storeDataRevision;
@@ -94,7 +97,7 @@ class _OrdersListScreenState extends State<OrdersListScreen> {
       });
     } catch (e) {
       if (mounted && storeId == id && generation == token)
-        setState(() => error = '$e');
+        setState(() => error = NsErrorMapper.toUserMessage(e));
     } finally {
       if (mounted && storeId == id && generation == token)
         setState(() => loading = false);
@@ -126,13 +129,18 @@ class _OrdersListScreenState extends State<OrdersListScreen> {
               decoration: InputDecoration(
                 prefixIcon: const Icon(Icons.search),
                 hintText: 'Nomor pesanan atau nama pembeli',
-                suffixIcon: IconButton(
-                  tooltip: 'Cari',
-                  icon: const Icon(Icons.arrow_forward),
-                  onPressed: () {
-                    query = search.text.trim();
-                    reset();
-                  },
+                suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: search,
+                  builder: (_, value, __) => value.text.isEmpty
+                      ? const SizedBox.shrink()
+                      : IconButton(
+                          tooltip: 'Hapus pencarian pesanan',
+                          icon: const Icon(Icons.close),
+                          onPressed: () {
+                            search.clear();
+                            reset();
+                          },
+                        ),
                 ),
               ),
               onChanged: (v) {
@@ -272,6 +280,7 @@ class _OrdersListScreenState extends State<OrdersListScreen> {
                 subtitle: Text(error!),
                 trailing: IconButton(
                   icon: const Icon(Icons.refresh),
+                  tooltip: 'Coba muat pesanan lagi',
                   onPressed: load,
                 ),
               ),
@@ -337,7 +346,13 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     if (submitting || requestedStore == null || widget.appState.isOffline)
       return;
     if (confirming) return;
-    confirming = true;
+    final id = requestedStore!, userId = widget.appState.user?.id;
+    bool sameContext() => mounted &&
+        userId != null &&
+        widget.appState.user?.id == userId &&
+        requestedStore == id &&
+        widget.appState.activeStore?.id == id;
+    setState(() => confirming = true);
     final accepted =
         await showModalBottomSheet<({String note, String tracking})>(
       context: context,
@@ -346,19 +361,18 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       useSafeArea: true,
       builder: (_) => _OrderActionSheet(order: selected, action: action),
     );
-    confirming = false;
-    if (accepted == null || !mounted) return;
+    if (mounted) setState(() => confirming = false);
+    if (accepted == null || !sameContext() || widget.appState.isOffline) return;
     final isPayment = action == 'verified' || action == 'rejected';
     final isCancel = action == 'cancel';
     setState(() => submitting = true);
     try {
-      final id = requestedStore!;
       final current = (await widget.appState.repository.fetchOrderDetail(
         storeId: id,
         orderId: widget.orderId,
       ))
           .order;
-      if (!mounted || requestedStore != id) return;
+      if (!sameContext() || widget.appState.isOffline) return;
       if (isPayment && !current.canVerifyPayment(widget.appState.activeRole)) {
         throw const ApiException(
           message:
@@ -405,18 +419,18 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           role: widget.appState.activeRole,
         );
       }
-      widget.appState.notifyStoreDataMutated();
-      if (mounted) {
+      if (sameContext()) {
+        widget.appState.notifyStoreDataMutated();
         setState(load);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Status pesanan diperbarui.')),
         );
       }
     } catch (e) {
-      if (mounted) {
+      if (sameContext()) {
         setState(load);
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+            .showSnackBar(SnackBar(content: Text(NsErrorMapper.toUserMessage(e))));
       }
     } finally {
       if (mounted) setState(() => submitting = false);
@@ -514,7 +528,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                     children: [
                       const Text('Pesanan tidak dapat dibuka.'),
                       const SizedBox(height: 8),
-                      Text('${snap.error}'),
+                      Text(NsErrorMapper.toUserMessage(snap.error!)),
                       TextButton(
                         onPressed: () => setState(load),
                         child: const Text('Coba lagi'),

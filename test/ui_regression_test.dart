@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nalaro_seller_center/app/router.dart';
 import 'package:nalaro_seller_center/core/theme/ns_theme.dart';
+import 'package:nalaro_seller_center/core/errors/api_exception.dart';
 import 'package:nalaro_seller_center/core/widgets/ns_product_image.dart';
 import 'package:nalaro_seller_center/data/repositories/seller_repository.dart';
 import 'package:nalaro_seller_center/domain/models/seller_models.dart';
@@ -19,6 +20,7 @@ import 'package:nalaro_seller_center/ui/features/products/variant_group_dialog.d
 import 'package:nalaro_seller_center/ui/features/home/seller_quick_actions.dart';
 import 'package:nalaro_seller_center/ui/features/engagement/engagement_screens.dart';
 import 'package:nalaro_seller_center/ui/features/products/products_screens.dart';
+import 'package:nalaro_seller_center/ui/features/orders/orders_screens.dart';
 import 'package:nalaro_seller_center/ui/state/seller_app_state.dart';
 
 const store = MerchantStore(
@@ -43,7 +45,10 @@ const product = Product(
 
 class UiRepository extends SellerRepository {
   int saves = 0, imageReads = 0;
-  bool delayOrders = false, richSettings = false;
+  bool delayOrders = false, richSettings = false, hasSecondShop = false;
+  int productOpenFailures = 0, stockWrites = 0, paymentWrites = 0, inventoryFailures = 0;
+  final orderSearches = <String>[], productSearches = <String>[];
+
   final queries =
       <String, Completer<({List<OrderModel> orders, bool hasMore})>>{};
   @override
@@ -55,6 +60,7 @@ class UiRepository extends SellerRepository {
     String? fromDate,
     String? toDate,
   }) async {
+    orderSearches.add(query);
     if (!delayOrders) return (orders: <OrderModel>[], hasMore: false);
     final result = Completer<({List<OrderModel> orders, bool hasMore})>();
     queries[query] = result;
@@ -87,7 +93,47 @@ class UiRepository extends SellerRepository {
         admin: false,
       );
   @override
-  Future<List<MerchantStore>> fetchStores() async => [store];
+  Future<List<MerchantStore>> fetchStores() async => [
+    store,
+    if (hasSecondShop) const MerchantStore(
+      id: 'other-shop', slug: 'lain', name: 'Toko lain', status: 'draft',
+      description: '', role: 'owner',
+    ),
+  ];
+  @override
+  Future<Product?> fetchProductById(String storeId, String productId, {String query = ''}) async {
+    if (productOpenFailures > 0) {
+      productOpenFailures--;
+      throw const ApiException(message: 'Koneksi terputus', isOffline: true);
+    }
+    return super.fetchProductById(storeId, productId, query: query);
+  }
+  @override
+  Future<void> adjustVariantStock({
+    required String storeId,
+    required String productId,
+    required String variantSku,
+    required int expectedOldStockQty,
+    required int newStockQty,
+    required String reason,
+    required StoreRole role,
+  }) async { stockWrites++; }
+  @override
+  Future<OrderDetailBundle> fetchOrderDetail({required String storeId, required String orderId}) async =>
+    OrderDetailBundle(order: OrderModel(
+      id: orderId, orderNumber: 'ORDER-QA', customerName: 'Pembeli uji',
+      totalIdr: 150000, orderStatus: 'pending', paymentStatus: 'unpaid',
+      fulfillmentStatus: 'unfulfilled', createdAt: '2026-12-01T08:00:00Z',
+    ), items: const [], timeline: const []);
+  @override
+  Future<void> reviewOrderPayment({
+    required String storeId,
+    required String orderId,
+    required String decision,
+    String note = '',
+    required StoreRole role,
+  }) async { paymentWrites++; }
+
   @override
   Future<StoreOverview> fetchOverview(String storeId) async => StoreOverview(
         ordersCount: 0,
@@ -99,12 +145,21 @@ class UiRepository extends SellerRepository {
   @override
   Future<List<Product>> fetchProducts(String storeId) async => [product];
   @override
-  Future<ProductPage> fetchProductPage(String storeId, {int page = 1, String query = '', String category = '', String status = 'all', String stock = 'all'}) async => ProductPage(products: [product], categories: [product.category]);
+  Future<ProductPage> fetchProductPage(String storeId, {int page = 1, String query = '', String category = '', String status = 'all', String stock = 'all'}) async {
+    productSearches.add(query);
+    return ProductPage(products: [product], categories: [product.category]);
+  }
   @override
   Future<List<InventoryMovement>> fetchInventoryLedger(String storeId) async =>
       [];
   @override
-  Future<InventoryPage> fetchInventoryPage(String storeId, {int page=1, String query=''}) async => const InventoryPage(movements:[]);
+  Future<InventoryPage> fetchInventoryPage(String storeId, {int page=1, String query=''}) async {
+    if (inventoryFailures > 0) {
+      inventoryFailures--;
+      throw const ApiException(message: 'Koneksi terputus', isOffline: true);
+    }
+    return const InventoryPage(movements: []);
+  }
   @override
   Future<Product> saveProduct({
     required String storeId,
@@ -125,9 +180,9 @@ class UiRepository extends SellerRepository {
   }
 }
 
-Future<({SellerAppState state, UiRepository repository})> setup() async {
+Future<({SellerAppState state, UiRepository repository})> setup({bool secondStore = false}) async {
   SharedPreferences.setMockInitialValues({'ns_feature_guide_v2_user': true});
-  final repository = UiRepository();
+  final repository = UiRepository()..hasSecondShop = secondStore;
   final state = SellerAppState(repository: repository);
   await state.initializeApp();
   return (state: state, repository: repository);
@@ -136,6 +191,7 @@ Future<({SellerAppState state, UiRepository repository})> setup() async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
+    await (FontLoader('MaterialIcons')..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
     for (final font in [
       (name: 'Manrope', file: 'Manrope'),
       (name: 'DM Sans', file: 'DMSans'),
@@ -274,6 +330,41 @@ void main() {
       fixture.state.dispose();
     },
   );
+  testWidgets('ambiguous product save preserves draft and confirms retry', (tester) async {
+    final fixture = await setup();
+    await tester.pumpWidget(MaterialApp(
+      theme: NsTheme.light,
+      home: ProductEditorScreen(appState: fixture.state, productId: 'p1'),
+    ));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).first, 'Batik hasil uji');
+    await tester.pump();
+    fixture.repository.saving = Completer<Product>();
+    await tester.tap(find.text('Simpan produk'));
+    await tester.pump();
+    expect(fixture.repository.saves, 1);
+    fixture.repository.saving!.completeError(const ApiException(
+      message: 'Koneksi terputus. Perubahan mungkin sudah diproses.',
+      machineCode: 'WRITE_RESULT_UNKNOWN', isOffline: true,
+    ));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('periksa hasil simpan di katalog'), findsOneWidget);
+    expect(find.text('Batik hasil uji'), findsOneWidget);
+    final draft = await fixture.repository.drafts.loadDraft(
+      userId: 'user', storeId: 'shop', resourceType: 'product', resourceId: 'p1',
+    );
+    expect(draft?.data['write_result_unknown'], true);
+    await tester.tap(find.text('Simpan produk'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ulangi penyimpanan?'), findsOneWidget);
+    await tester.tap(find.text('Kembali'));
+    await tester.pumpAndSettle();
+    expect(fixture.repository.saves, 1);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    fixture.state.dispose();
+  });
+
   testWidgets('product image loads via repository and opens full preview', (
     tester,
   ) async {
@@ -384,6 +475,143 @@ void main() {
     router.dispose();
     fixture.state.dispose();
   });
+  testWidgets('failed product open offers retry without editable blank draft', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 720);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = await setup();
+    fixture.repository.productOpenFailures = 1;
+    final key = GlobalKey();
+    await tester.pumpWidget(RepaintBoundary(key: key, child: MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: NsTheme.light,
+      home: ProductEditorScreen(appState: fixture.state, productId: 'p1'),
+    )));
+
+    await tester.pumpAndSettle();
+    expect(find.text('Produk belum dapat dibuka.'), findsOneWidget);
+    expect(find.byType(TextFormField), findsNothing);
+    expect(find.text('Simpan produk'), findsNothing);
+    expect(fixture.state.hasUnsavedFormDraft, false);
+    await tester.runAsync(() async {
+      final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final image = await boundary.toImage();
+      final png = await image.toByteData(format: ui.ImageByteFormat.png);
+      final directory = Directory('build/ui-qa');
+      await directory.create(recursive: true);
+      await File('${directory.path}/product-error-320.png').writeAsBytes(png!.buffer.asUint8List());
+      image.dispose();
+    });
+    await tester.tap(find.text('Coba lagi'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kemeja batik'), findsOneWidget);
+    expect(find.text('Simpan produk'), findsOneWidget);
+    expect(fixture.repository.saves, 0);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    fixture.state.dispose();
+  });
+
+  testWidgets('clearing order filters cancels a queued search', (tester) async {
+    final fixture = await setup();
+    await tester.pumpWidget(MaterialApp(
+      theme: NsTheme.light,
+      home: Scaffold(body: OrdersListScreen(appState: fixture.state)),
+    ));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'lama');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(find.text('Hapus filter'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'tertunda');
+    await tester.tap(find.text('Hapus filter'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(fixture.repository.orderSearches, ['', 'lama', '']);
+    expect(find.text('Hapus filter'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    fixture.state.dispose();
+  });
+
+  testWidgets('product search clears instantly without queued query and ledger can retry', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 920);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = await setup();
+    fixture.repository.inventoryFailures = 1;
+    await tester.pumpWidget(MaterialApp(
+      theme: NsTheme.light,
+      home: Scaffold(body: ProductsAndInventoryScreen(appState: fixture.state, initialSubTab: 'stock')),
+    ));
+    await tester.pumpAndSettle();
+    final retry = find.byTooltip('Coba muat riwayat lagi');
+    await tester.ensureVisible(retry);
+    await tester.pumpAndSettle();
+    expect(retry.hitTestable(), findsOneWidget);
+    await tester.tap(retry.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Belum ada perubahan stok.'), findsOneWidget);
+    final field = find.byType(TextField).first;
+    await tester.ensureVisible(field);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'tertunda');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Hapus pencarian produk'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(fixture.repository.productSearches, ['', '']);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    fixture.state.dispose();
+  });
+
+  testWidgets('stock confirmation cannot mutate a newly selected store', (tester) async {
+    final fixture = await setup(secondStore: true);
+    await tester.pumpWidget(MaterialApp(
+      theme: NsTheme.light,
+      home: Scaffold(body: ProductsAndInventoryScreen(appState: fixture.state, initialSubTab: 'stock')),
+    ));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('5 tersedia'));
+    await tester.tap(find.text('5 tersedia'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).last, '7');
+    await tester.tap(find.text('Tinjau'));
+    await tester.pumpAndSettle();
+    expect(find.text('Simpan perubahan stok?'), findsOneWidget);
+    await fixture.state.selectActiveStore('other-shop');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Simpan stok'));
+    await tester.pumpAndSettle();
+    expect(fixture.repository.stockWrites, 0);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    fixture.state.dispose();
+  });
+
+  testWidgets('order confirmation cannot verify payment for a newly selected store', (tester) async {
+    final fixture = await setup(secondStore: true);
+    await tester.pumpWidget(MaterialApp(
+      theme: NsTheme.light,
+      home: OrderDetailScreen(appState: fixture.state, orderId: 'o1'),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Verifikasi pembayaran'));
+    await tester.pumpAndSettle();
+    expect(find.text('Periksa pembayaran'), findsOneWidget);
+    await fixture.state.selectActiveStore('other-shop');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Verifikasi'));
+    await tester.pumpAndSettle();
+    expect(fixture.repository.paymentWrites, 0);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    fixture.state.dispose();
+  });
+
   testWidgets('seller header paints behind status bar and opens chat', (
     tester,
   ) async {

@@ -16,7 +16,7 @@ besar komponen kedua. Komponen lain tetap mengikuti keputusan rilis.
 | Jenis rilis | Versi publik (versionName) | Android versionCode |
 | --- | --- | --- |
 | Rilis saat ini | 26.0.1.1 | 9 |
-| Contoh ringan | 26.0.1.2 | 10 |
+| Kandidat ringan (belum didistribusikan) | 26.0.1.2 | 10 |
 | Contoh menengah | 26.0.2.2 | 11 |
 | Contoh besar | 26.1.2.2 | 12 |
 
