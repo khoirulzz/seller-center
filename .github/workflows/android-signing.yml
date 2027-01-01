@@ -1,7 +1,7 @@
 name: Sign Android release
 on:
   push:
-    branches: [work/release-signing]
+    branches: [work/release-signing, main]
     paths: [.github/workflows/android-signing.yml]
   workflow_dispatch:
     inputs:
@@ -15,10 +15,13 @@ permissions:
   actions: read
 jobs:
   sign:
+    # One-shot reviewed main release; manual signing behavior remains unchanged.
+    if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' || github.event.head_commit.message == 'Sign approved Nalaro Seller Center 26.0.2.2 release' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      SOURCE_RUN: ${{ inputs.run_id || '39059166263' }}
+      SOURCE_RUN: ${{ inputs.run_id || (github.event_name == 'push' && github.ref == 'refs/heads/main' && '53167960561') || '39059166263' }}
+      APPROVED_RELEASE_SHA: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '19f408ebeb352bf2a6b230ed233fa93f079707b7' || '' }}
       GH_READ_TOKEN: ${{ github.token }}
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -60,6 +63,9 @@ jobs:
               raise SystemExit('Source must be a successful Android CI release build')
           if not first and (run['head_branch']!='main' or run['event']!='push'):
               raise SystemExit('Only reviewed main push builds can be signed')
+          approved=os.environ.get('APPROVED_RELEASE_SHA')
+          if approved and run['head_sha']!=approved:
+              raise SystemExit('One-shot release source commit does not match approval')
           with open(os.environ['RUNNER_TEMP']+'/source-release.json','w')as file:
               json.dump({'source_run':run['id'],'source_commit':run['head_sha']},file)
           print('Reviewed source verified: '+run['head_sha'])
@@ -67,7 +73,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: nalaro-seller-center-unsigned-release-apks
-          run-id: ${{ inputs.run_id || '39059166263' }}
+          run-id: ${{ inputs.run_id || (github.event_name == 'push' && github.ref == 'refs/heads/main' && '53167960561') || '39059166263' }}
           github-token: ${{ github.token }}
           path: unsigned
       - uses: actions/setup-java@v4
@@ -86,6 +92,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/nalaro-release.jks"
 
   source_bundle:
+    if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' || github.event.head_commit.message == 'Sign approved Nalaro Seller Center 26.0.2.2 release' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
