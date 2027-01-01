@@ -83,8 +83,8 @@ jobs:
             flutter build apk --release --target-platform "$target" --build-name "$ANDROID_RELEASE_NAME" --build-number "$ANDROID_RELEASE_CODE"
             cp build/app/outputs/flutter-apk/app-release.apk "build/release-apks/app-$abi-release.apk"
           done
-      - name: Verify native architecture layouts before artifact upload
-        run: PYTHONPATH=tool python3 -c 'from pathlib import Path; from sign_release_apks import verify_release_abis; [verify_release_abis(p) for p in Path("build/release-apks").glob("*-release.apk")]'
+      - name: Normalize and verify unsigned native architecture layouts
+        run: python3 tool/normalize_release_abi.py build/release-apks
       - name: Verify Pigeon native ABI in compiled release APKs
         run: python3 tool/verify_release_abi.py build/release-apks/*-release.apk
       - name: Verify APK package, public version and build code
