@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+
+import '../../state/seller_push_controller.dart';
+import 'push_settings_panel.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
@@ -664,8 +667,9 @@ String _uuid() {
 }
 
 class MerchantNotificationsScreen extends StatefulWidget {
-  const MerchantNotificationsScreen({super.key, required this.appState});
+  const MerchantNotificationsScreen({super.key, required this.appState, this.pushController});
   final SellerAppState appState;
+  final SellerPushController? pushController;
   @override
   State<MerchantNotificationsScreen> createState() =>
       _MerchantNotificationsState();
@@ -715,6 +719,8 @@ class _MerchantNotificationsState extends State<MerchantNotificationsScreen> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              if (widget.pushController != null)
+                SellerPushSettingsPanel(controller: widget.pushController!),
               if (loading) const LinearProgressIndicator(),
               if (error != null) Text(error!),
               if (!loading &&
@@ -743,7 +749,7 @@ class _MerchantNotificationsState extends State<MerchantNotificationsScreen> {
                           n.resourceType == 'chat'
                               ? '/chat'
                               : n.resourceType == 'inventory'
-                                  ? '/produk?tab=inventory'
+                                  ? '/produk?tab=stock'
                                   : '/pesanan',
                         );
                       } catch (e) {

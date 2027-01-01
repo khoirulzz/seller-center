@@ -77,6 +77,26 @@ class FakeAPI extends SellerApiService {
 }
 
 void main() {
+  test('push cleanup receives original authenticated identity and JWT before logout', () async {
+    final repo = SellerRepository(authService: FakeAuth(), apiService: FakeAPI(), draftService:MemoryDrafts());
+    await repo.signIn(email:admin.email, password:'test');
+    final cleanup = Completer<void>();
+    final started = Completer<void>();
+    repo.onPushSessionEnding = (userId,bearer) async {
+      expect(userId,admin.id);
+      expect(bearer,'id-token');
+      expect(repo.currentSession?.idToken,'id-token');
+      started.complete();
+      await cleanup.future;
+    };
+    final pending = repo.signOut();
+    await started.future;
+    expect(repo.currentSession,isNull);
+    expect(repo.currentUser,isNull);
+    cleanup.complete();
+    await pending;
+  });
+
   test('verification send failure retains the new account and allows resend', () async {
     final drafts = MemoryDrafts();
     var signups = 0, verifications = 0;

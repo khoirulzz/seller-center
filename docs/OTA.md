@@ -47,7 +47,7 @@ baseline itu dipasang pada perangkat. Workflow **Android CI** menghasilkan APK r
    GitHub CLI, jalankan `base64 -w0 nalaro-seller-release.jks | gh secret set
    ANDROID_KEYSTORE_BASE64 --repo khoirulzz/seller-center`.
 5. Buka Actions → **Android OTA** → Run workflow → branch **main**, operation
-   **release**. Untuk kandidat rilis 26.0.1.2, setelah disetujui, baseline akan bernama `26.0.1.2+10` dan artifact
+   **release**. Untuk kandidat rilis FCM 26.0.2.2, setelah disetujui, baseline akan bernama `26.0.2.2+11` dan artifact
    **nalaro-seller-center-ota-release-apk**. Unduh dan pasang APK tersebut sekali.
    Nomor versi publik mengikuti `AppConfig.appVersion`, sedangkan build number
    mengikuti `pubspec.yaml`. Workflow memverifikasi keduanya pada APK yang dibangun.
@@ -157,3 +157,6 @@ keystore dan informasi signing; kunci ini tidak masuk source maupun artifact Act
 Gunakan kunci yang sama sebagai secrets signing untuk build OTA berikutnya.
 Setelah aktivasi, pasang APK baseline Shorebird satu kali; patch tidak dapat
 menambahkan runtime Shorebird ke APK Flutter yang sudah terpasang.
+
+
+**FCM 26.0.2.2:** plugin native Firebase Messaging dan local notifications membutuhkan APK baseline baru. Jangan mengirim patch Dart ke baseline yang lebih lama. Jalankan konfigurasi Android sebagaimana [PUSH_ANDROID.md](PUSH_ANDROID.md), lalu buat dan uji rilis penuh dengan signing yang sama.

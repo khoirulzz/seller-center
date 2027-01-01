@@ -5,6 +5,7 @@ import '../../core/config/slug_utils.dart';
 import '../../domain/models/seller_models.dart';
 import '../services/firebase_auth_service.dart';
 import '../services/local_draft_service.dart';
+import '../services/push_service.dart';
 import '../services/seller_api_service.dart';
 
 /// Coordinates Firebase authentication and Cloudflare merchant APIs.
@@ -89,6 +90,49 @@ class SellerRepository {
   FirebaseSession? get currentSession => _session;
   LocalDraftService get drafts => _drafts;
 
+  /// Optional push cleanup hook. The captured original JWT is never persisted
+  /// by the push subsystem and can revoke the old installation before logout.
+  Future<void> Function(String? userId, String? bearerToken)? onPushSessionEnding;
+
+  Future<void> _endPushSession() async {
+    try {
+      await onPushSessionEnding?.call(_currentUser?.id, _session?.idToken);
+    } catch (_) {
+      // A failed network revoke must not prevent logout.
+    }
+  }
+
+  Future<bool> pushAvailable() => _api.fetchPushCapabilities();
+
+  Future<void> registerPushInstallation({
+    required String userId,
+    required String installationId,
+    required String token,
+  }) async {
+    final epoch = _sessionEpoch;
+    if (_currentUser?.id != userId || _currentUser?.verified != true) {
+      throw const ApiException(message: 'Masuk kembali untuk mengaktifkan notifikasi.', statusCode: 401);
+    }
+    final bearer = await _validBearerToken();
+    _checkSession(epoch);
+    await _api.registerPushInstallation(bearerToken: bearer, installationId: installationId, token: token);
+    _checkSession(epoch);
+  }
+
+  Future<void> unregisterPushInstallation({
+    required String userId,
+    required String installationId,
+  }) async {
+    final epoch = _sessionEpoch;
+    if (_currentUser?.id != userId) return;
+    final bearer = await _validBearerToken();
+    _checkSession(epoch);
+    await _api.unregisterPushInstallation(bearerToken: bearer, installationId: installationId);
+  }
+
+  Future<void> unregisterPushInstallationWithBearer(String bearer, String installationId) =>
+      _api.unregisterPushInstallation(bearerToken: bearer, installationId: installationId);
+
   Future<UserIdentity?> restoreSession() async {
     final epoch = ++_sessionEpoch;
     final saved = await _drafts.loadSessionJson();
@@ -121,12 +165,14 @@ class SellerRepository {
     required String email,
     required String password,
   }) async {
+    final pushCleanup = _session == null ? Future<void>.value() : _endPushSession();
     final epoch = ++_sessionEpoch;
     _session = null;
     _currentUser = null;
     clearMediaCache();
     clearNotifications();
     await _clearPersistedSession();
+    await pushCleanup;
     _checkSession(epoch);
     final session = await _auth.signInWithPassword(
       email: email.trim().toLowerCase(),
@@ -153,9 +199,12 @@ class SellerRepository {
     required String email,
     required String password,
   }) async {
+    final pushCleanup = _session == null ? Future<void>.value() : _endPushSession();
     final epoch = ++_sessionEpoch;
     _session=null;_currentUser=null;clearMediaCache();clearNotifications();
-    await _clearPersistedSession();_checkSession(epoch);
+    await _clearPersistedSession();
+    await pushCleanup;
+    _checkSession(epoch);
     final session = await _auth.signUpWithPassword(
       email: email.trim().toLowerCase(),
       password: password,
@@ -234,6 +283,7 @@ class SellerRepository {
   }
 
   Future<void> signOut() async {
+    final pushCleanup = _endPushSession();
     _sessionEpoch++;
     _refreshInFlight = null;
     clearMediaCache();
@@ -241,7 +291,7 @@ class SellerRepository {
     _currentUser = null;
     _notifications = const [];
     _notificationStore = null;
-    await _clearPersistedSession();
+    await Future.wait([_clearPersistedSession(), pushCleanup]);
   }
 
   Future<String> _validBearerToken() async {
@@ -843,4 +893,21 @@ class SellerRepository {
         method: 'POST',
         body: {'last_message_id': messageId},
       );
+}
+
+
+/// Keeps the push coordinator testable without exposing auth tokens to it
+/// during normal registration.
+class RepositorySellerPushBackend implements SellerPushBackend {
+  RepositorySellerPushBackend(this.repository);
+  final SellerRepository repository;
+
+  @override
+  Future<bool> capabilities() => repository.pushAvailable();
+  @override
+  Future<void> register({required String userId, required String installationId, required String token}) =>
+      repository.registerPushInstallation(userId: userId, installationId: installationId, token: token);
+  @override
+  Future<void> unregister({required String userId, required String installationId}) =>
+      repository.unregisterPushInstallation(userId: userId, installationId: installationId);
 }

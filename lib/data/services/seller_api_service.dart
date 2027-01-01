@@ -187,6 +187,41 @@ class SellerApiService {
     return decoded;
   }
 
+  Future<bool> fetchPushCapabilities() async {
+    try {
+      final response = await _requestJson(method: 'GET', path: '/api/public/capabilities');
+      return response['pushNotifications'] == true;
+    } on ApiException catch (error) {
+      if (error.isNotFound) return false;
+      rethrow;
+    }
+  }
+
+  Future<void> registerPushInstallation({
+    required String bearerToken,
+    required String installationId,
+    required String token,
+  }) async {
+    await _requestJson(
+      method: 'POST',
+      path: '/api/push/devices',
+      bearerToken: bearerToken,
+      body: {'installationId': installationId, 'token': token, 'platform': 'android'},
+    );
+  }
+
+  Future<void> unregisterPushInstallation({
+    required String bearerToken,
+    required String installationId,
+  }) async {
+    await _requestJson(
+      method: 'DELETE',
+      path: '/api/push/devices',
+      bearerToken: bearerToken,
+      body: {'installationId': installationId},
+    );
+  }
+
   Future<UserIdentity?> fetchCurrentUser(String bearerToken) async {
     final json = await _requestJson(
       method: 'GET',

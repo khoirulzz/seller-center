@@ -17,7 +17,7 @@ besar komponen kedua. Komponen lain tetap mengikuti keputusan rilis.
 | --- | --- | --- |
 | Rilis saat ini | 26.0.1.1 | 9 |
 | Kandidat ringan (belum didistribusikan) | 26.0.1.2 | 10 |
-| Contoh menengah | 26.0.2.2 | 11 |
+| Kandidat menengah FCM (perlu APK baseline baru) | 26.0.2.2 | 11 |
 | Contoh besar | 26.1.2.2 | 12 |
 
 Ubah versi publik di `lib/core/config/app_config.dart` dan tiga komponen
@@ -44,8 +44,9 @@ dan counter patch terpisah; mengganti versionName memerlukan APK baseline baru.
 - Analitik, grafik penjualan, tanggal, pelanggan paginated, ekspor CSV dan system share sheet.
 - Pengaturan toko, upload logo/hero/QRIS, checklist publikasi, billing/invoice/penggunaan, dan keamanan akun.
 - Logo asli Nalaro Store pada aplikasi dan ikon launcher Android.
+- Integrasi notifikasi perangkat FCM Android dengan persetujuan seller, kontrol izin, pemulihan token, dan notifikasi data-only yang divalidasi berdasarkan akun/instalasi/toko. Lihat [konfigurasi dan pengujian FCM](docs/PUSH_ANDROID.md).
 
-**Tidak tersedia atau belum tervalidasi:** push FCM dan notification center server, deep link verifikasi email yang terbukti melalui Android App Links, crop bebas (drag area), quick stock adjust transaksional dengan reason dan expected-version, persistensi foto varian di Worker, hasil domain verification, notifikasi latar, QA perangkat/visual, signing release. Lihat audit.
+**Tidak tersedia atau belum tervalidasi:** pengiriman FCM pada perangkat Android nyata dengan konfigurasi aplikasi Firebase native dan backend aktif, deep link verifikasi email yang terbukti melalui Android App Links, crop bebas (drag area), quick stock adjust transaksional dengan reason dan expected-version, persistensi foto varian di Worker, hasil domain verification, notifikasi latar, QA perangkat/visual, signing release. Lihat audit.
 
 ## Perbaikan UI/UX Android 1.0.1
 
