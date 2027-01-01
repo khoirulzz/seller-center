@@ -3,6 +3,7 @@
 Run only after flutter create generated the native Gradle project. No server
 credentials or signing materials are part of this setup.
 """
+import json
 import os
 from pathlib import Path
 import re
@@ -11,6 +12,7 @@ import xml.etree.ElementTree as ET
 PROJECT = "nalarostore"
 SENDER = "195576574363"
 RESOURCE_NAME = "nalaro_firebase.xml"
+PACKAGE_NAME = "digital.nalaro.nalaro_seller_center"
 
 
 def configure_gradle(source: str) -> str:
@@ -46,6 +48,32 @@ def firebase_resources(app_id: str, api_key: str) -> str | None:
     return ET.tostring(result, encoding="unicode") + "\n"
 
 
+
+def resolve_sdk_config(root: Path, app_id: str, api_key: str) -> tuple[str, str]:
+    # Explicit CI variables may override the public Android SDK configuration.
+    # A partial override is rejected, not silently mixed with another key.
+    app_id, api_key = app_id.strip(), api_key.strip()
+    if app_id or api_key:
+        firebase_resources(app_id, api_key)
+        return app_id, api_key
+    path = root / "config/firebase-android.public.json"
+    if not path.exists():
+        return "", ""
+    try:
+        data = json.loads(path.read_text())
+        if set(data) != {"project_id", "project_number", "package_name", "app_id", "api_key"}:
+            raise ValueError("Unexpected Android SDK configuration fields.")
+        if (data["project_id"], data["project_number"], data["package_name"]) != (PROJECT, SENDER, PACKAGE_NAME):
+            raise ValueError("Android SDK configuration belongs to another project or package.")
+        if not isinstance(data["app_id"], str) or not isinstance(data["api_key"], str):
+            raise ValueError("Invalid Android SDK identifiers.")
+        if not firebase_resources(data["app_id"], data["api_key"]):
+            raise ValueError("Missing Android SDK identifiers.")
+        return data["app_id"], data["api_key"]
+    except (TypeError, KeyError, json.JSONDecodeError) as error:
+        raise ValueError("Invalid public Android SDK configuration.") from error
+
+
 def configure(root: Path, app_id: str, api_key: str):
     app = root / "android/app"
     gradle = app / "build.gradle.kts"
@@ -63,7 +91,8 @@ def configure(root: Path, app_id: str, api_key: str):
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[1]
     try:
-        configured = configure(root, os.getenv("FIREBASE_ANDROID_APP_ID", ""), os.getenv("FIREBASE_ANDROID_API_KEY", ""))
+        app_id, api_key = resolve_sdk_config(root, os.getenv("FIREBASE_ANDROID_APP_ID", ""), os.getenv("FIREBASE_ANDROID_API_KEY", ""))
+        configured = configure(root, app_id, api_key)
     except ValueError as error:
         raise SystemExit(str(error))
     print("Firebase Android push configured." if configured else "Firebase Android push unavailable (native app configuration not supplied).")

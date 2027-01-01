@@ -10,7 +10,7 @@ tersedia, ditolak, dimatikan, atau pengiriman Android tertunda.
    memiliki package ID `digital.nalaro.nalaro_seller_center`. Gunakan aplikasi
    atau konfigurasi Android yang sudah ada jika cocok. ID aplikasi web tidak
    bisa digunakan untuk Android.
-2. Dari konfigurasi Android yang sah, siapkan dua GitHub repository variables:
+2. Konfigurasi SDK publik dari aplikasi Android yang terdaftar disimpan di `config/firebase-android.public.json` (tanpa kredensial server). Untuk override yang disengaja, isi kedua GitHub repository variables:
    `FIREBASE_ANDROID_APP_ID` (berformat `1:195576574363:android:…`) dan
    `FIREBASE_ANDROID_API_KEY` (API key publik client Android yang berkaitan
    dengan proyek tersebut). Service account, credential server, dan private key
@@ -19,8 +19,7 @@ tersedia, ditolak, dimatikan, atau pengiriman Android tertunda.
    jalankan `python3 tool/configure_push_android.py`. Script ini menyiapkan
    resource Firebase untuk FirebaseInitProvider (termasuk proses latar) serta
    core-library desugaring untuk plugin notifikasi lokal. Kedua workflow Android
-   menjalankannya secara otomatis. Tanpa dua konfigurasi publik tersebut,
-   aplikasi tetap bisa dibangun dan push tidak tersedia. Nilai parsial atau
+   menjalankannya secara otomatis. Jika file konfigurasi publik dan kedua override tidak tersedia, aplikasi tetap bisa dibangun dan push tidak tersedia. Nilai parsial atau
    ID web ditolak saat build.
 4. Backend harus menyediakan `GET /api/public/capabilities` dengan
    `pushNotifications: true`, `POST /api/push/devices` dan

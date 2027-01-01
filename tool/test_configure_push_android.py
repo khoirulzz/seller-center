@@ -1,9 +1,10 @@
+import json
 import tempfile
 from pathlib import Path
 import unittest
 import xml.etree.ElementTree as ET
 
-from configure_push_android import configure, configure_gradle, firebase_resources, RESOURCE_NAME
+from configure_push_android import configure, configure_gradle, firebase_resources, resolve_sdk_config, RESOURCE_NAME
 
 # Synthetic public-format values, not actual project configuration.
 APP_ID = "1:195576574363:android:abcdef123456"
@@ -25,6 +26,23 @@ class FirebaseAndroidBuildTest(unittest.TestCase):
         self.assertEqual(values["gcm_defaultSenderId"], "195576574363")
         self.assertEqual(values["project_id"], "nalarostore")
         self.assertEqual(configure_gradle(configure_gradle(GRADLE)), configure_gradle(GRADLE))
+
+    def test_fallback_is_scoped_and_partial_override_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(resolve_sdk_config(root, "", ""), ("", ""))
+            config = root / "config/firebase-android.public.json"
+            config.parent.mkdir()
+            values = {"project_id": "nalarostore", "project_number": "195576574363",
+                      "package_name": "digital.nalaro.nalaro_seller_center",
+                      "app_id": APP_ID, "api_key": KEY}
+            config.write_text(json.dumps(values))
+            self.assertEqual(resolve_sdk_config(root, "", ""), (APP_ID, KEY))
+            with self.assertRaises(ValueError):
+                resolve_sdk_config(root, APP_ID, "")
+            config.write_text(json.dumps({**values, "package_name": "com.other.app"}))
+            with self.assertRaises(ValueError):
+                resolve_sdk_config(root, "", "")
 
     def test_build_without_config_does_not_write_default_app(self):
         with tempfile.TemporaryDirectory() as tmp:
