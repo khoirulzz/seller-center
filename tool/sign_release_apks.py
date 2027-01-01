@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from zipfile import ZipFile
 import re
 import subprocess
 import tempfile
@@ -18,6 +19,8 @@ APK_NAMES = {
     "app-armeabi-v7a-release.apk",
     "app-x86_64-release.apk",
 }
+UNIVERSAL_NAME = "app-universal-release.apk"
+UNIVERSAL_ABIS = {"arm64-v8a", "armeabi-v7a", "x86_64"}
 
 # New apksigner versions describe signers by their SDK range rather than #1.
 # Only APK signer certificates qualify, never a source stamp or public key hash.
@@ -132,9 +135,9 @@ def apk_badging(tools, apk):
 
 
 def verify_source_manifest(observed, manifest):
-    """Enforce one common version and identity for all three source architectures."""
-    if set(observed) != APK_NAMES:
-        raise SigningError("Expected exactly all three architecture APKs.")
+    """Enforce matching package/version and the expected release layout."""
+    if set(observed) not in (APK_NAMES, {UNIVERSAL_NAME}):
+        raise SigningError("Expected a universal APK or the three legacy architecture APKs.")
     versions = {
         (entry["package"], entry["version_name"], entry["version_code"])
         for entry in observed.values()
@@ -144,10 +147,12 @@ def verify_source_manifest(observed, manifest):
     package, name, code = next(iter(versions))
     if package != PACKAGE_ID:
         raise SigningError("Unexpected Android application ID.")
+    if code >= 11 and set(observed) != {UNIVERSAL_NAME}:
+        raise SigningError("Version code 11 onward requires a universal release APK.")
     # The historical unsigned build predates this manifest; new builds carry it.
     if manifest is not None:
         expected = manifest.get("apks")
-        if not isinstance(expected, list) or len(expected) != len(APK_NAMES):
+        if not isinstance(expected, list) or len(expected) != len(observed):
             raise SigningError("Source RELEASE_VERSION.json has invalid APK entries.")
         by_file = {}
         for entry in expected:
@@ -157,6 +162,16 @@ def verify_source_manifest(observed, manifest):
         if by_file != observed or manifest.get("version_name") != name or manifest.get("version_code") != code:
             raise SigningError("Source RELEASE_VERSION.json does not match the actual APK metadata.")
     return name, code
+
+
+def verify_universal_abis(path):
+    with ZipFile(path) as archive:
+        names = set(archive.namelist())
+        for abi in UNIVERSAL_ABIS:
+            for lib in ("libflutter.so", "libapp.so"):
+                if f"lib/{abi}/{lib}" not in names:
+                    raise SigningError(f"Universal APK missing {abi}/{lib}.")
+    print("Universal APK native libraries verified for all three architectures.")
 
 
 def sha256_file(path):
@@ -173,8 +188,11 @@ def main():
 
     unsigned = Path("unsigned")
     source_apks = sorted(unsigned.glob("*.apk"))
-    if {apk.name for apk in source_apks} != APK_NAMES:
-        raise SigningError("Expected exactly three unsigned architecture APKs.")
+    if {apk.name for apk in source_apks} not in (APK_NAMES, {UNIVERSAL_NAME}):
+        raise SigningError("Unexpected unsigned release APK set.")
+    for apk in source_apks:
+        if apk.name == UNIVERSAL_NAME:
+            verify_universal_abis(apk)
     observed = {apk.name: apk_badging(tools, apk) for apk in source_apks}
     manifest_path = unsigned / "RELEASE_VERSION.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
@@ -236,12 +254,12 @@ def main():
                 "certificate_sha256": digest,
             })
             print(f"Verified permanent signature: {target.name}")
-        if len(metadata["apks"]) != len(APK_NAMES):
-            raise SigningError("Expected all three signed architecture APKs.")
+        if len(metadata["apks"]) != len(source_apks):
+            raise SigningError("Expected every source APK to be signed.")
         (output / "RELEASE.json").write_text(json.dumps(metadata, indent=2) + "\n")
         (output / "README.txt").write_text(
             "NALARO SELLER CENTER RELEASE\n"
-            "Pilih ARM64 untuk sebagian besar HP Android modern. ARMv7 untuk perangkat 32-bit; x86_64 untuk emulator.\n"
+            "APK universal mendukung ARM64, ARMv7, dan x86_64. Rilis lama tersedia dalam APK terpisah.\n"
             "APK ditandatangani menggunakan kunci permanen pada repository secrets.\n"
             "APK lama dengan sertifikat berbeda tidak dapat diperbarui langsung; simpan draft lokal sebelum mengganti instalasi.\n"
             "Pembaruan otomatis Shorebird memerlukan APK baseline Shorebird.\n"

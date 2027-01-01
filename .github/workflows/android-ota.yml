@@ -33,6 +33,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
+      FIREBASE_ANDROID_APP_ID: ${{ vars.FIREBASE_ANDROID_APP_ID }}
+      FIREBASE_ANDROID_API_KEY: ${{ vars.FIREBASE_ANDROID_API_KEY }}
       SHOREBIRD_APP_ID: ${{ vars.SHOREBIRD_APP_ID }}
       SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -56,6 +58,10 @@ jobs:
               echo '::error::Enter the exact installed release version (for example 26.0.1.1+9).'
               exit 1
             fi
+            if [ "$RELEASE_VERSION" != "$ANDROID_RELEASE_NAME+$ANDROID_RELEASE_CODE" ]; then
+              echo '::error::This native FCM dependency change requires a full release; patch only the exact current release baseline.'
+              exit 1
+            fi
           fi
       - uses: actions/setup-java@v4
         with:
@@ -76,6 +82,8 @@ jobs:
           cp "$RUNNER_TEMP/seller-pubspec.lock" pubspec.lock
           rm -f test/widget_test.dart
           python3 tool/prepare_ota.py
+      - name: Configure public Firebase Android app resources and desugaring
+        run: python3 tool/configure_push_android.py
       - run: flutter pub get --enforce-lockfile
       - run: dart run flutter_launcher_icons
       - run: python3 tool/configure_launcher.py

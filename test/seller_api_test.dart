@@ -8,6 +8,38 @@ import 'package:nalaro_seller_center/core/errors/api_exception.dart';
 import 'package:nalaro_seller_center/core/errors/ns_error_mapper.dart';
 
 void main() {
+  test('push registration uses exact authenticated Android contract without tenant URLs', () async {
+    final bodies = <Map<String,dynamic>>[];
+    final methods = <String>[];
+    final api = SellerApiService(
+      baseUrl:'https://example.test',
+      httpClient: MockClient((request) async {
+        if (request.url.path == '/api/public/capabilities') {
+          expect(request.headers['authorization'], isNull);
+          return http.Response('{"pushNotifications":true}', 200);
+        }
+        expect(request.url.path,'/api/push/devices');
+        expect(request.headers['authorization'],'Bearer test-jwt');
+        methods.add(request.method);
+        bodies.add(jsonDecode(request.body) as Map<String,dynamic>);
+        return http.Response('{"ok":true}', 200);
+      }),
+    );
+    const installation = '12345678-1234-4123-8123-123456789abc';
+    expect(await api.fetchPushCapabilities(), true);
+    await api.registerPushInstallation(bearerToken:'test-jwt', installationId:installation, token:'test-token');
+    await api.unregisterPushInstallation(bearerToken:'test-jwt', installationId:installation);
+    expect(methods,['POST','DELETE']);
+    expect(bodies,[{'installationId':installation,'token':'test-token','platform':'android'}, {'installationId':installation}]);
+  });
+
+  test('older backend or missing push capability fails closed', () async {
+    for (final response in [http.Response('{}',200), http.Response('{"error":"not found"}',404)]) {
+      final api = SellerApiService(baseUrl:'https://example.test', httpClient:MockClient((request) async => response));
+      expect(await api.fetchPushCapabilities(), false);
+    }
+  });
+
   test('network write failure is ambiguous and is never automatically retried', () async {
     var requests = 0;
     final api = SellerApiService(

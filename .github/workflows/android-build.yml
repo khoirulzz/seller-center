@@ -11,6 +11,9 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      FIREBASE_ANDROID_APP_ID: ${{ vars.FIREBASE_ANDROID_APP_ID }}
+      FIREBASE_ANDROID_API_KEY: ${{ vars.FIREBASE_ANDROID_API_KEY }}
     steps:
       - uses: actions/checkout@v4
       - name: Test OTA build configuration
@@ -30,6 +33,8 @@ jobs:
           cp /tmp/nalaro-AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           # Flutter create rewrites the lockfile even with --no-pub.
           cp "$RUNNER_TEMP/seller-pubspec.lock" pubspec.lock
+      - name: Configure public Firebase Android app resources and desugaring
+        run: python3 tool/configure_push_android.py
       - name: Remove generated Flutter demo test
         run: rm -f test/widget_test.dart
       - run: flutter pub get --enforce-lockfile
@@ -66,21 +71,17 @@ jobs:
           if text.count(marker)!=1: raise SystemExit('Expected generated signing configuration')
           path.write_text(text.replace(marker, '''signingConfig = null\n            isMinifyEnabled = false\n            isShrinkResources = false'''))
           PY
-      - name: Build one ABI per APK with a stable package version code
+      - name: Build universal release APK with a stable package version code
         run: |
           mkdir -p build/release-apks
-          for specification in android-arm64:arm64-v8a android-arm:armeabi-v7a android-x64:x86_64; do
-            target="${specification%%:*}"
-            abi="${specification#*:}"
-            flutter build apk --release --target-platform "$target" --build-name "$ANDROID_RELEASE_NAME" --build-number "$ANDROID_RELEASE_CODE"
-            cp build/app/outputs/flutter-apk/app-release.apk "build/release-apks/app-$abi-release.apk"
-          done
+          flutter build apk --release --target-platform android-arm,android-arm64,android-x64 --build-name "$ANDROID_RELEASE_NAME" --build-number "$ANDROID_RELEASE_CODE"
+          cp build/app/outputs/flutter-apk/app-release.apk build/release-apks/app-universal-release.apk
       - name: Verify Pigeon native ABI in compiled release APKs
         run: python3 tool/verify_release_abi.py build/release-apks/*-release.apk
       - name: Verify APK package, public version and build code
         run: python3 tool/release_version.py --verify-apks build/release-apks/*-release.apk --manifest build/release-apks/RELEASE_VERSION.json
       - name: Test independent apksig verification against a disposable fixture
-        run: python3 tool/check_apk_verifier_integration.py build/release-apks/app-arm64-v8a-release.apk
+        run: python3 tool/check_apk_verifier_integration.py build/release-apks/app-universal-release.apk
       - name: Upload unsigned release APKs
         uses: actions/upload-artifact@v4
         with:

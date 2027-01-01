@@ -1,8 +1,14 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 from release_version import PACKAGE_ID
 from sign_release_apks import (
     APK_NAMES,
+    UNIVERSAL_NAME,
+    UNIVERSAL_ABIS,
+    verify_universal_abis,
     EXPECTED_CERT_SHA256,
     SigningError,
     parse_signer_sha256,
@@ -106,6 +112,24 @@ class ReleaseMetadataTest(unittest.TestCase):
         ):
             with self.subTest(manifest=manifest), self.assertRaises(SigningError):
                 verify_source_manifest(self.observed, manifest)
+
+    def test_universal_release_requires_all_native_libraries(self):
+        entry = {"package": PACKAGE_ID, "version_name": "26.0.2.2", "version_code": 11}
+        manifest = {"version_name": "26.0.2.2", "version_code": 11, "apks": [dict(file=UNIVERSAL_NAME, **entry)]}
+        self.assertEqual(verify_source_manifest({UNIVERSAL_NAME: entry}, manifest), ("26.0.2.2", 11))
+        with self.assertRaises(SigningError):
+            verify_source_manifest({name: entry for name in APK_NAMES}, None)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / UNIVERSAL_NAME
+            with ZipFile(path, "w") as archive:
+                for abi in UNIVERSAL_ABIS:
+                    for lib in ("libflutter.so", "libapp.so"):
+                        archive.writestr(f"lib/{abi}/{lib}", b"fixture")
+            verify_universal_abis(path)
+            with ZipFile(path, "w") as archive:
+                archive.writestr("lib/arm64-v8a/libflutter.so", b"fixture")
+            with self.assertRaises(SigningError):
+                verify_universal_abis(path)
 
 
 if __name__ == "__main__":

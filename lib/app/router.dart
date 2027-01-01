@@ -11,11 +11,12 @@ import '../ui/features/store_hub/store_hub_screens.dart';
 import '../ui/features/stores/store_screens.dart';
 import '../ui/features/updates/app_update_screen.dart';
 import '../ui/state/seller_app_state.dart';
+import '../ui/state/seller_push_controller.dart';
 import '../ui/features/engagement/engagement_screens.dart';
 
 /// Konfigurasi `GoRouter` dengan `StatefulShellRoute.indexedStack` 5 tab tetap
 /// dan redirect guard sesuai status sesi (`flutter-setup-declarative-routing.md` & `PRD` Bab 6.3).
-GoRouter createSellerRouter(SellerAppState appState) {
+GoRouter createSellerRouter(SellerAppState appState, {SellerPushController? pushController}) {
   final rootNavigatorKey = GlobalKey<NavigatorState>();
   return GoRouter(
     navigatorKey: rootNavigatorKey,
@@ -95,7 +96,7 @@ GoRouter createSellerRouter(SellerAppState appState) {
       GoRoute(
         path: '/notifications',
         builder: (context, state) =>
-            MerchantNotificationsScreen(appState: appState),
+            MerchantNotificationsScreen(appState: appState, pushController: pushController),
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
