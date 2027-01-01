@@ -71,11 +71,20 @@ jobs:
           if text.count(marker)!=1: raise SystemExit('Expected generated signing configuration')
           path.write_text(text.replace(marker, '''signingConfig = null\n            isMinifyEnabled = false\n            isShrinkResources = false'''))
           PY
-      - name: Build universal release APK with a stable package version code
+      - name: Build universal and architecture-specific APKs with a stable package version code
         run: |
           mkdir -p build/release-apks
           flutter build apk --release --target-platform android-arm,android-arm64,android-x64 --build-name "$ANDROID_RELEASE_NAME" --build-number "$ANDROID_RELEASE_CODE"
           cp build/app/outputs/flutter-apk/app-release.apk build/release-apks/app-universal-release.apk
+          # Explicit targets preserve the same versionCode (unlike --split-per-abi).
+          for specification in android-arm64:arm64-v8a android-arm:armeabi-v7a android-x64:x86_64; do
+            target="${specification%%:*}"
+            abi="${specification#*:}"
+            flutter build apk --release --target-platform "$target" --build-name "$ANDROID_RELEASE_NAME" --build-number "$ANDROID_RELEASE_CODE"
+            cp build/app/outputs/flutter-apk/app-release.apk "build/release-apks/app-$abi-release.apk"
+          done
+      - name: Normalize and verify unsigned native architecture layouts
+        run: python3 tool/normalize_release_abi.py build/release-apks
       - name: Verify Pigeon native ABI in compiled release APKs
         run: python3 tool/verify_release_abi.py build/release-apks/*-release.apk
       - name: Verify APK package, public version and build code
