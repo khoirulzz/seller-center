@@ -8,7 +8,8 @@ from sign_release_apks import (
     APK_NAMES,
     UNIVERSAL_NAME,
     UNIVERSAL_ABIS,
-    verify_universal_abis,
+    FULL_RELEASE_NAMES,
+    verify_release_abis,
     EXPECTED_CERT_SHA256,
     SigningError,
     parse_signer_sha256,
@@ -115,21 +116,37 @@ class ReleaseMetadataTest(unittest.TestCase):
 
     def test_universal_release_requires_all_native_libraries(self):
         entry = {"package": PACKAGE_ID, "version_name": "26.0.2.2", "version_code": 11}
-        manifest = {"version_name": "26.0.2.2", "version_code": 11, "apks": [dict(file=UNIVERSAL_NAME, **entry)]}
-        self.assertEqual(verify_source_manifest({UNIVERSAL_NAME: entry}, manifest), ("26.0.2.2", 11))
-        with self.assertRaises(SigningError):
-            verify_source_manifest({name: entry for name in APK_NAMES}, None)
+        observed = {name: entry for name in FULL_RELEASE_NAMES}
+        manifest = {"version_name": "26.0.2.2", "version_code": 11, "apks": [dict(file=name, **entry) for name in observed]}
+        self.assertEqual(verify_source_manifest(observed, manifest), ("26.0.2.2", 11))
+        for incomplete_set in (APK_NAMES, {UNIVERSAL_NAME}, FULL_RELEASE_NAMES - {"app-arm64-v8a-release.apk"}):
+            with self.subTest(incomplete_set=incomplete_set), self.assertRaises(SigningError):
+                verify_source_manifest({name: entry for name in incomplete_set}, None)
         with TemporaryDirectory() as directory:
             path = Path(directory) / UNIVERSAL_NAME
             with ZipFile(path, "w") as archive:
                 for abi in UNIVERSAL_ABIS:
                     for lib in ("libflutter.so", "libapp.so"):
                         archive.writestr(f"lib/{abi}/{lib}", b"fixture")
-            verify_universal_abis(path)
+            verify_release_abis(path)
             with ZipFile(path, "w") as archive:
                 archive.writestr("lib/arm64-v8a/libflutter.so", b"fixture")
             with self.assertRaises(SigningError):
-                verify_universal_abis(path)
+                verify_release_abis(path)
+
+    def test_split_release_has_exactly_the_named_native_abi(self):
+        with TemporaryDirectory() as directory:
+            for abi in UNIVERSAL_ABIS:
+                path = Path(directory) / f"app-{abi}-release.apk"
+                with ZipFile(path, "w") as archive:
+                    for lib in ("libflutter.so", "libapp.so"):
+                        archive.writestr(f"lib/{abi}/{lib}", b"fixture")
+                verify_release_abis(path)
+                with ZipFile(path, "a") as archive:
+                    other = next(iter(UNIVERSAL_ABIS - {abi}))
+                    archive.writestr(f"lib/{other}/libflutter.so", b"fixture")
+                with self.assertRaises(SigningError):
+                    verify_release_abis(path)
 
 
 if __name__ == "__main__":
