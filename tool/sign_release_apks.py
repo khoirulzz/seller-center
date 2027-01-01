@@ -21,6 +21,7 @@ APK_NAMES = {
 }
 UNIVERSAL_NAME = "app-universal-release.apk"
 UNIVERSAL_ABIS = {"arm64-v8a", "armeabi-v7a", "x86_64"}
+FULL_RELEASE_NAMES = APK_NAMES | {UNIVERSAL_NAME}
 
 # New apksigner versions describe signers by their SDK range rather than #1.
 # Only APK signer certificates qualify, never a source stamp or public key hash.
@@ -136,8 +137,8 @@ def apk_badging(tools, apk):
 
 def verify_source_manifest(observed, manifest):
     """Enforce matching package/version and the expected release layout."""
-    if set(observed) not in (APK_NAMES, {UNIVERSAL_NAME}):
-        raise SigningError("Expected a universal APK or the three legacy architecture APKs.")
+    if set(observed) not in (APK_NAMES, FULL_RELEASE_NAMES):
+        raise SigningError("Expected all three architecture APKs and, for current releases, the universal APK.")
     versions = {
         (entry["package"], entry["version_name"], entry["version_code"])
         for entry in observed.values()
@@ -147,8 +148,8 @@ def verify_source_manifest(observed, manifest):
     package, name, code = next(iter(versions))
     if package != PACKAGE_ID:
         raise SigningError("Unexpected Android application ID.")
-    if code >= 11 and set(observed) != {UNIVERSAL_NAME}:
-        raise SigningError("Version code 11 onward requires a universal release APK.")
+    if code >= 11 and set(observed) != FULL_RELEASE_NAMES:
+        raise SigningError("Version code 11 onward requires the universal APK and all three architecture APKs.")
     # The historical unsigned build predates this manifest; new builds carry it.
     if manifest is not None:
         expected = manifest.get("apks")
@@ -164,14 +165,24 @@ def verify_source_manifest(observed, manifest):
     return name, code
 
 
-def verify_universal_abis(path):
+def verify_release_abis(path):
+    if path.name == UNIVERSAL_NAME:
+        expected = UNIVERSAL_ABIS
+    elif path.name in APK_NAMES:
+        expected = {path.name.removeprefix("app-").removesuffix("-release.apk")}
+    else:
+        raise SigningError("Unexpected release APK filename.")
     with ZipFile(path) as archive:
         names = set(archive.namelist())
-        for abi in UNIVERSAL_ABIS:
+        present = {name.split("/")[1] for name in names
+                   if name.startswith("lib/") and name.endswith(".so") and len(name.split("/")) == 3}
+        if present != expected:
+            raise SigningError(f"Native architecture set does not match {path.name}.")
+        for abi in expected:
             for lib in ("libflutter.so", "libapp.so"):
                 if f"lib/{abi}/{lib}" not in names:
-                    raise SigningError(f"Universal APK missing {abi}/{lib}.")
-    print("Universal APK native libraries verified for all three architectures.")
+                    raise SigningError(f"Release APK missing {abi}/{lib}.")
+    print("Release APK verified:", path.name, ", ".join(sorted(expected)))
 
 
 def sha256_file(path):
@@ -188,11 +199,10 @@ def main():
 
     unsigned = Path("unsigned")
     source_apks = sorted(unsigned.glob("*.apk"))
-    if {apk.name for apk in source_apks} not in (APK_NAMES, {UNIVERSAL_NAME}):
+    if {apk.name for apk in source_apks} not in (APK_NAMES, FULL_RELEASE_NAMES):
         raise SigningError("Unexpected unsigned release APK set.")
     for apk in source_apks:
-        if apk.name == UNIVERSAL_NAME:
-            verify_universal_abis(apk)
+        verify_release_abis(apk)
     observed = {apk.name: apk_badging(tools, apk) for apk in source_apks}
     manifest_path = unsigned / "RELEASE_VERSION.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
@@ -259,7 +269,7 @@ def main():
         (output / "RELEASE.json").write_text(json.dumps(metadata, indent=2) + "\n")
         (output / "README.txt").write_text(
             "NALARO SELLER CENTER RELEASE\n"
-            "APK universal mendukung ARM64, ARMv7, dan x86_64. Rilis lama tersedia dalam APK terpisah.\n"
+            "Pilih APK sesuai arsitektur perangkat untuk ukuran lebih kecil, atau universal jika arsitektur tidak diketahui.\n"
             "APK ditandatangani menggunakan kunci permanen pada repository secrets.\n"
             "APK lama dengan sertifikat berbeda tidak dapat diperbarui langsung; simpan draft lokal sebelum mengganti instalasi.\n"
             "Pembaruan otomatis Shorebird memerlukan APK baseline Shorebird.\n"
